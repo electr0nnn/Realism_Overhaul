@@ -1,0 +1,24 @@
+# Realism Overhaul
+
+A StarfallEx chip for Garry's Mod: weapon handling, body poses, cameras, HUD and sound for the HL2 and M9K weapons.
+
+This branch holds the releases. Version 1.0.
+
+## Install
+
+Copy the folder to `garrysmod/data/starfall/realism_overhaul/`, open `main.txt` in the Starfall editor and place the chip. All three files are needed.
+
+## Use
+
+- `!hudhelp` lists the keys
+- `!weapons` or F6 opens the settings
+- `!hudrequest` lets another player ask for the HUD, when you allow it in the settings
+
+Other players see your body poses if they allow your chip. You see your own in third person (8) and in the helmet cam (9).
+
+## Credits
+
+- electr0n: Realism Overhaul
+- Akko The Fixer and RoryMercury: the GPNVG-18 night vision chip that the night vision part is built on
+
+Thank you to them, and to the NPCZ players who tested it.

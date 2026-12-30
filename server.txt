@@ -1,0 +1,1195 @@
+--@name Realism Overhaul server
+--@author electr0n
+--@server
+
+RO_PART={}
+
+-- night vision
+function RO_PART.nvg()
+RO_NVG = RO_NVG or {}
+
+-- settings
+local CONFIG = {
+    TOGGLE_KEY           = KEY and KEY.N or 24,
+    GAIN_KEY             = KEY and KEY.M or 23,
+    RECHARGE_WEAPON      = "weapon_armorkit",
+    RECHARGE_KEY         = KEY and KEY.R or 28,
+    BATTERY_DURATION_SEC = 9000,
+    BATTERY_SWAP_TIME    = 1.0,
+    GOGGLE_STYLE         = "BLACK",
+    HEAD_POS             = Vector(2.3, 0.0, 5.3),
+    HEAD_ANG             = Angle(0, 0, 0),
+    GOGGLE_SCALE         = 1.24,
+    SV_ATTACHMENT        = "eyes",
+    SV_OFFSET            = Vector(-0.7, 0.0, 3.8),
+    ENABLE_IR_FLOOD      = true,
+    ENABLE_OPTICAL_AMP   = true,
+    IR_MAX_RANGE         = 1600,
+    DEFAULT_GAIN         = 3,
+    ENABLE_THREAT_HUD    = true,
+    THREAT_LOS_RANGE     = 4500,
+    BOSS_MIN_SCALE       = 1.15,
+    BOSS_MIN_HEIGHT      = 90,
+    PLAY_SOUNDS          = true,
+    HUM_VOLUME           = 0.06,
+}
+local GAIN_LEVELS = {
+    { name = "LOW",  nearSize = 512,  headSize = 480,  midSize = 640,  farSize = 768,  bright = 1.5, ampPasses = 1, drainMul = 1.00, ampCol = Color(115, 195, 255, 255) },
+    { name = "MED",  nearSize = 700,  headSize = 640,  midSize = 800,  farSize = 900,  bright = 2.5, ampPasses = 2, drainMul = 1.00, ampCol = Color(125, 205, 255, 255) },
+    { name = "HIGH", nearSize = 896,  headSize = 768,  midSize = 960,  farSize = 1024, bright = 3.0, ampPasses = 3, drainMul = 1.00, ampCol = Color(135, 215, 255, 255) },
+    { name = "MAX",  nearSize = 1024, headSize = 896,  midSize = 1024, farSize = 1024, bright = 4.0, ampPasses = 4, drainMul = 1.00, ampCol = Color(150, 225, 255, 255) },
+}
+local function errMsg(e)
+    if type(e) == "table" and e.message then return tostring(e.message) end
+    return tostring(e)
+end
+local STYLE_PALETTES = {
+    BLACK = {
+        body   = Color(30, 32, 36, 255),
+        dark   = Color(16, 18, 21, 255),
+        mount  = Color(44, 47, 52, 255),
+        accent = Color(64, 69, 76, 255),
+    },
+    TAN = {
+        body   = Color(138, 124, 96, 255),
+        dark   = Color(42, 40, 36, 255),
+        mount  = Color(102, 92, 72, 255),
+        accent = Color(158, 146, 120, 255),
+    },
+}
+local PAL          = STYLE_PALETTES[string.upper(CONFIG.GOGGLE_STYLE)] or STYLE_PALETTES.BLACK
+local C_LENS_OFF   = Color(24, 62, 112, 255)
+local C_LENS_ON    = Color(105, 228, 255, 255)
+local C_SENSOR     = Color(20, 42, 72, 255)
+local C_LED_OFF    = Color(40, 16, 16, 255)
+local C_LED_ON     = Color(90, 235, 255, 255)
+local gs           = CONFIG.GOGGLE_SCALE
+local PIVOT_OFFSET = Vector(0.55 * gs, 0, 0.55 * gs)
+local V_ZERO       = Vector(0, 0, 0)
+local A_BASE       = Angle(0, 90, 90)
+local A_FRONT      = Angle(0, 180, 0)
+local FLIP_PITCH   = -82
+local GOGGLE_DEFS = {}
+local function def(isPivot, lpos, lang, model, scale, col, mat, isLens)
+    GOGGLE_DEFS[#GOGGLE_DEFS + 1] = {
+        isPivot = isPivot,
+        lpos    = lpos * gs,
+        lang    = lang,
+        model   = model,
+        scale   = scale * gs,
+        col     = col,
+        mat     = mat or "metal2",
+        isLens  = isLens,
+    }
+    return #GOGGLE_DEFS
+end
+def(false, Vector(-0.10, 0.0,  0.75), Angle(14, 0, 0), "rcube_thin",  Vector(0.065, 0.19, 0.21),  PAL.dark,   "metal4", false)
+def(false, Vector(0.32,  0.0,  0.65), Angle(6, 0, 0),  "rcube_thin",  Vector(0.11,  0.12, 0.12),  PAL.mount,  "metal4", false)
+def(false, Vector(0.50,  0.0,  0.55), Angle(0, 0, 90), "hq_cylinder", Vector(0.048, 0.048, 0.15), PAL.accent, "metal4", false)
+def(true, Vector(0.45,  0.0, -0.35), Angle(20, 0, 0), "rcube_thin",  Vector(0.09,  0.11, 0.19),  PAL.mount,  "metal4", false)
+def(true, Vector(0.82,  0.0, -0.82), Angle(0, 0, 0),  "rcube_thin",  Vector(0.14,  0.16, 0.085), PAL.accent, "metal4", false)
+def(true, Vector(0.88,  0.0, -1.16), Angle(0, 0, 0),  "rcube_thin",  Vector(0.15,  0.46, 0.085), PAL.body,   "metal2", false)
+def(true, Vector(0.95,  0.0, -0.96), Angle(0, 0, 0),  "cube",        Vector(0.06,  0.38, 0.03),  PAL.dark,   "metal4", false)
+def(true, Vector(0.95,  2.85, -1.14), Angle(0, 0, 90), "hq_cylinder", Vector(0.045, 0.045, 0.055), PAL.accent, "metal4", false)
+def(true, Vector(0.95, -2.85, -1.14), Angle(0, 0, 90), "hq_cylinder", Vector(0.045, 0.045, 0.055), PAL.accent, "metal4", false)
+def(true, Vector(1.18,  0.0, -1.35), Angle(0, 0, 0),  "rcube_thin",  Vector(0.11,  0.095, 0.105), PAL.dark,   "metal4", false)
+def(true, Vector(1.82,  0.0, -1.55), Angle(90, 0, 0), "hq_cylinder", Vector(0.055, 0.055, 0.05),  PAL.accent, "metal4", false)
+def(true, Vector(2.12,  0.0, -1.55), Angle(90, 0, 0), "hq_cylinder", Vector(0.042, 0.042, 0.015), C_SENSOR,   "models/shiny", false)
+local LED_DEF = def(true, Vector(1.42, 0.0, -0.92), Angle(0, 0, 0), "hq_sphere", Vector(0.032, 0.032, 0.032), C_LED_OFF, "lights/white", false)
+local TUBES_DEF = {
+    { x = 1.48, y =  1.06, z = -1.62, yaw =   4 },
+    { x = 1.48, y = -1.06, z = -1.62, yaw =  -4 },
+    { x = 1.08, y =  2.42, z = -1.60, yaw =  17 },
+    { x = 1.08, y = -2.42, z = -1.60, yaw = -17 },
+}
+for _, t in ipairs(TUBES_DEF) do
+    local tAng = Angle(90, t.yaw, 0)
+    local dir  = Angle(0, t.yaw, 0):getForward()
+    local base = Vector(t.x, t.y, t.z)
+    def(true, base,               tAng, "hq_cylinder",   Vector(0.105, 0.105, 0.25),  PAL.body,   "metal2", false)
+    def(true, base + dir * 1.18,  tAng, "hq_cylinder",   Vector(0.118, 0.118, 0.075), PAL.mount,  "metal4", false)
+    def(true, base + dir * 1.68,  tAng, "hq_torus_thin", Vector(0.112, 0.112, 0.22),  PAL.dark,   "metal4", false)
+    def(true, base + dir * 1.56,  tAng, "hq_cylinder",   Vector(0.092, 0.092, 0.02),  C_LENS_OFF, "models/shiny", true)
+    def(true, base - dir * 1.42,  tAng, "hq_cylinder",   Vector(0.088, 0.088, 0.06),  PAL.dark,   "metal4", false)
+end
+local function safeSend(to)
+    if pcall(net.send, to) then return true end
+    pcall(net.abort)
+    return false
+end
+    local OWN           = owner()
+    local nvgOn         = false
+    local nextRadarScan = 0
+    if enableHud then
+        pcall(enableHud, OWN, true)
+    end
+    local SV = {
+        headRoot     = nil,
+        pivotRoot    = nil,
+        parts        = {},
+        lensParts    = {},
+        ledPart      = nil,
+        built        = 0,
+        ready        = false,
+        failed       = false,
+        followMode   = false,
+        deploy       = 0,
+        drawn        = nil,
+        lensOn       = nil,
+        lastT        = timer.curtime(),
+        lastOwnHP    = 100,
+        lastPoisonAt = -10,
+    }
+    local function sendPartsToOwner()
+        if not isValid(OWN) then return end
+        local list = {}
+        if isValid(SV.headRoot) then list[#list + 1] = SV.headRoot end
+        if isValid(SV.pivotRoot) then list[#list + 1] = SV.pivotRoot end
+        for i = 1, #SV.parts do
+            if isValid(SV.parts[i]) then list[#list + 1] = SV.parts[i] end
+        end
+        net.start("gpnvg_parts")
+        net.writeUInt(#list, 7)
+        for i = 1, #list do
+            net.writeEntity(list[i])
+        end
+        safeSend(OWN)
+    end
+    local function attachHead()
+        local hr, attached = SV.headRoot, false
+        SV.model = OWN:getModel()
+        if OWN.lookupAttachment then
+            local okA, attId = pcall(OWN.lookupAttachment, OWN, CONFIG.SV_ATTACHMENT)
+            if okA and (attId or 0) > 0 then
+                attached = pcall(hr.setParent, hr, OWN, CONFIG.SV_ATTACHMENT)
+            end
+        end
+        if attached then
+            hr:setLocalPos(CONFIG.SV_OFFSET)
+            hr:setLocalAngles(CONFIG.HEAD_ANG)
+        elseif SV.followMode == false and SV.ready then
+            pcall(hr.setParent, hr)
+        end
+        SV.followMode = not attached
+    end
+    local function buildRoots()
+        local hr = hologram.create(chip():getPos(), Angle(0, 0, 0), "models/holograms/cube.mdl", Vector(0.01, 0.01, 0.01))
+        SV.headRoot = hr
+        attachHead()
+        local pr = hologram.create(hr:getPos(), hr:getAngles(), "models/holograms/cube.mdl", Vector(0.01, 0.01, 0.01))
+        pr:setParent(hr)
+        pr:setLocalPos(PIVOT_OFFSET)
+        pr:setLocalAngles(Angle(FLIP_PITCH, 0, 0))
+        SV.pivotRoot = pr
+        for _, h in ipairs({ hr, pr }) do
+            pcall(h.setColor, h, Color(0, 0, 0, 0))
+            pcall(h.setRenderMode, h, (RENDERMODE and RENDERMODE.TRANSALPHA) or 4)
+        end
+    end
+    local function buildStep()
+        if SV.ready or SV.failed or not isValid(OWN) then return end
+        local n = 0
+        while n < 4 do
+            SV.noRoom = hologram.canSpawn and not hologram.canSpawn()
+            if SV.noRoom then return end
+            if not SV.headRoot then
+                buildRoots()
+                n = n + 2
+            elseif SV.built < #GOGGLE_DEFS then
+                local i   = SV.built + 1
+                local d   = GOGGLE_DEFS[i]
+                local par = d.isPivot and SV.pivotRoot or SV.headRoot
+                local h = hologram.create(par:getPos(), par:getAngles(), "models/holograms/" .. d.model .. ".mdl", d.scale)
+                h:setColor(d.col)
+                h:setMaterial(d.mat)
+                h:setParent(par)
+                h:setLocalPos(d.lpos)
+                h:setLocalAngles(d.lang)
+                SV.parts[i] = h
+                if d.isLens then SV.lensParts[#SV.lensParts + 1] = h end
+                if i == LED_DEF then SV.ledPart = h end
+                SV.built = i
+                n = n + 1
+            else
+                SV.ready = true
+                return
+            end
+        end
+    end
+    local function setPartsDrawn(show)
+        if show == SV.drawn then return end
+        SV.drawn = show
+        SV.nextSend = 0
+        for i = 1, #SV.parts do
+            local h = SV.parts[i]
+            if isValid(h) then h:setNoDraw(not show) end
+        end
+    end
+    local function setSvLensGlow(active)
+        if active == SV.lensOn then return end
+        SV.lensOn = active
+        local col = active and C_LENS_ON or C_LENS_OFF
+        local mat = active and "lights/white" or "models/shiny"
+        for i = 1, #SV.lensParts do
+            local h = SV.lensParts[i]
+            if isValid(h) then
+                h:setMaterial(mat)
+                h:setColor(col)
+            end
+        end
+        if isValid(SV.ledPart) then
+            SV.ledPart:setColor(active and C_LED_ON or C_LED_OFF)
+        end
+    end
+    local function updateSvGoggles()
+        local now = timer.curtime()
+        local dt  = math.clamp(now - SV.lastT, 0, 0.1)
+        SV.lastT  = now
+        if not SV.ready then
+            if not SV.failed then
+                local ok, err = pcall(buildStep)
+                if not ok then
+                    SV.failed = true
+                    print("> GPNVG-18: goggle hologram build failed: " .. errMsg(err))
+                end
+            end
+            return
+        end
+        if now >= (SV.nextSend or 0) then
+            SV.sendCount = (SV.sendCount or 0) + 1
+            SV.nextSend  = now + (SV.sendCount < 10 and 1 or 15)
+            sendPartsToOwner()
+        end
+        local alive = isValid(OWN) and OWN:isAlive()
+        local hidden = not nvgOn and SV.deploy <= 0.02 and not SV.roShowUp
+        setPartsDrawn(alive and not hidden and true or false)
+        if not alive then return end
+        if isValid(SV.headRoot) and OWN:getModel() ~= SV.model then attachHead() end
+        if SV.followMode and isValid(SV.headRoot) then
+            local p, a = localToWorld(CONFIG.HEAD_POS, CONFIG.HEAD_ANG, OWN:getShootPos(), OWN:getEyeAngles())
+            SV.headRoot:setPos(p)
+            SV.headRoot:setAngles(a)
+        end
+        local target = nvgOn and 1 or 0
+        if SV.deploy ~= target then
+            SV.deploy = math.clamp(SV.deploy + (target - SV.deploy) * math.min(1, dt * 11), 0, 1)
+            if math.abs(SV.deploy - target) < 0.01 then SV.deploy = target end
+            local s = SV.deploy * SV.deploy * (3 - 2 * SV.deploy)
+            if isValid(SV.pivotRoot) then
+                SV.pivotRoot:setLocalAngles(Angle(FLIP_PITCH * (1 - s), 0, 0))
+            end
+        end
+        setSvLensGlow(nvgOn and SV.deploy > 0.55)
+    end
+    local DMG_POISON = (DMG and DMG.POISON) or 131072
+    local function isPoisonHeadcrabEnt(ent)
+        if not isValid(ent) then return false end
+        local cls = string.lower(ent:getClass() or "")
+        if cls == "npc_headcrab_black" or cls == "npc_headcrab_poison" then
+            return true
+        end
+        if string.find(cls, "headcrab", 1, true) then
+            if string.find(cls, "poison", 1, true)
+                or string.find(cls, "black", 1, true)
+                or string.find(cls, "venom", 1, true)
+                or string.find(cls, "toxic", 1, true) then
+                return true
+            end
+        end
+        return false
+    end
+    local function hasNearbyPoisonHeadcrab(pos)
+        local ok, near = pcall(find.inSphere, pos, 260, isPoisonHeadcrabEnt)
+        return ok and near and (#near > 0)
+    end
+    local function notifyOwnerPoisoned(preHP, afterHP)
+        if not isValid(OWN) then return end
+        local now = timer.curtime()
+        if (now - SV.lastPoisonAt) < 0.25 then return end
+        SV.lastPoisonAt = now
+        local targetHP = math.max(preHP or 100, 10)
+        local startHP  = math.max(afterHP or 1, 1)
+        net.start("gpnvg_poison")
+        net.writeFloat(targetHP)
+        net.writeFloat(startHP)
+        safeSend(OWN)
+    end
+    hook.add("EntityTakeDamage", "gpnvg_poison_dmg", function(target, attacker, inflictor, amount, dmgType)
+        if target ~= OWN or not isValid(OWN) then return end
+        local isPoisonType = false
+        if type(dmgType) == "number" and bit and bit.band then
+            isPoisonType = (bit.band(dmgType, DMG_POISON) ~= 0)
+        end
+        if isPoisonType or isPoisonHeadcrabEnt(attacker) or isPoisonHeadcrabEnt(inflictor) then
+            local preHP   = (OWN.getHealth and OWN:getHealth()) or SV.lastOwnHP or 100
+            local afterHP = math.max(1, preHP - (amount or 0))
+            notifyOwnerPoisoned(preHP, afterHP)
+        end
+    end)
+    hook.add("PlayerHurt", "gpnvg_poison_hurt", function(ply, attacker, newHealth, damageTaken)
+        if ply ~= OWN or not isValid(OWN) then return end
+        local preHP = (newHealth or 1) + (damageTaken or 0)
+        if isPoisonHeadcrabEnt(attacker) then
+            notifyOwnerPoisoned(preHP, newHealth or 1)
+        elseif (newHealth or 0) == 1 and (damageTaken or 0) >= 15 and hasNearbyPoisonHeadcrab(OWN:getPos()) then
+            notifyOwnerPoisoned(preHP, 1)
+        end
+    end)
+    local ZOMBIE_CLASSES = {
+        "npc_poisonzombie",
+        "npc_zombine",
+        "npc_fastzombie",
+    }
+    local HEADCRAB_CLASSES = {
+        "npc_headcrab",
+        "npc_headcrab_fast",
+        "npc_headcrab_black",
+        "npc_headcrab_poison",
+    }
+    local FLESH_KEYWORDS = { "flesh", "blood", "gore", "meat", "barnacle", "organ", "red" }
+    local function getEntityMaterialString(ent)
+        local mat = ""
+        if ent.getMaterial then
+            local ok, m = pcall(ent.getMaterial, ent)
+            if ok and type(m) == "string" then mat = string.lower(m) end
+        end
+        if mat == "" and ent.getSubMaterial then
+            local ok, sm = pcall(ent.getSubMaterial, ent, 0)
+            if ok and type(sm) == "string" then mat = string.lower(sm) end
+        end
+        return mat
+    end
+    local function inspectThreatVisuals(ent)
+        local r, g, b = 255, 255, 255
+        if ent.getColor then
+            local ok, col = pcall(ent.getColor, ent)
+            if ok and col then
+                r, g, b = col.r or 255, col.g or 255, col.b or 255
+            end
+        end
+        local mat = getEntityMaterialString(ent)
+        local hasCustomMat = (mat ~= "")
+        local isFleshMat   = false
+        if hasCustomMat then
+            for i = 1, #FLESH_KEYWORDS do
+                if string.find(mat, FLESH_KEYWORDS[i], 1, true) then
+                    isFleshMat = true
+                    break
+                end
+            end
+        end
+        local isWeirdColor = (r < 245) or (g < 245) or (b < 245)
+        local isRedTint    = (r >= 95) and ((r - g) >= 32) and ((r - b) >= 32)
+        local isRedOrFlesh = isRedTint or isFleshMat
+        local mScale = 1
+        if ent.getModelScale then
+            local okS, sc = pcall(ent.getModelScale, ent)
+            if okS and type(sc) == "number" then mScale = sc end
+        end
+        local obbH = 0
+        if ent.obbSize then
+            local okO, sz = pcall(ent.obbSize, ent)
+            if okO and sz then obbH = sz.z end
+        end
+        return isWeirdColor, hasCustomMat, isRedOrFlesh, mScale, obbH
+    end
+    local function isAliveNpc(ent)
+        if not isValid(ent) then return false end
+        if ent.getHealth then
+            local ok, hp = pcall(ent.getHealth, ent)
+            if ok and type(hp) == "number" and hp <= 0 then return false end
+        end
+        return true
+    end
+    local function sendEmptyRadar()
+        if not isValid(OWN) then return end
+        net.start("gpnvg_threats")
+        net.writeUInt(0, 5)
+        net.writeUInt(0, 6)
+        safeSend(OWN)
+    end
+    local function scanAndSendThreats()
+        if not (CONFIG.ENABLE_THREAT_HUD and nvgOn and isValid(OWN) and OWN:isAlive()) then return end
+        if quotaAverage() > quotaMax() * 0.55 then return end
+        local ownPos     = OWN:getPos()
+        local losSq      = CONFIG.THREAT_LOS_RANGE * CONFIG.THREAT_LOS_RANGE
+        local bosses     = {}
+        local losTargets = {}
+        for _, cls in ipairs(ZOMBIE_CLASSES) do
+            local ok, list = pcall(find.byClass, cls)
+            if ok and list then
+                for i = 1, #list do
+                    local e = list[i]
+                    if isAliveNpc(e) then
+                        local weirdCol, customMat, redFlesh, mScale, obbH = inspectThreatVisuals(e)
+                        local isGiantRedPoison = (cls == "npc_poisonzombie")
+                            and (redFlesh or mScale >= CONFIG.BOSS_MIN_SCALE or obbH >= CONFIG.BOSS_MIN_HEIGHT)
+                        local isExplosiveVariant = (cls == "npc_zombine") or weirdCol or customMat or (mScale >= 1.12)
+                        local center = e:obbCenterW()
+                        local dSq    = center:getDistanceSqr(ownPos)
+                        if isGiantRedPoison then
+                            bosses[#bosses + 1] = { pos = center, dSq = dSq }
+                        end
+                        if (isExplosiveVariant or isGiantRedPoison) and dSq <= losSq then
+                            losTargets[#losTargets + 1] = {
+                                ent  = e,
+                                kind = isGiantRedPoison and 3 or 1,
+                                dSq  = dSq,
+                            }
+                        end
+                    end
+                end
+            end
+        end
+        for _, cls in ipairs(HEADCRAB_CLASSES) do
+            local ok, list = pcall(find.byClass, cls)
+            if ok and list then
+                local isPoisonCrab = (cls == "npc_headcrab_black" or cls == "npc_headcrab_poison")
+                for i = 1, #list do
+                    local e = list[i]
+                    if isAliveNpc(e) then
+                        local weirdCol, customMat, redFlesh, mScale, obbH = inspectThreatVisuals(e)
+                        local isGiantPoisonCrab = isPoisonCrab and (mScale >= 1.30 or obbH >= 32 or weirdCol or customMat)
+                        if redFlesh or isGiantPoisonCrab then
+                            local center = e:obbCenterW()
+                            local dSq    = center:getDistanceSqr(ownPos)
+                            if dSq <= losSq then
+                                losTargets[#losTargets + 1] = { ent = e, kind = 2, dSq = dSq }
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        if #bosses > 1 then
+            table.sort(bosses, function(a, b) return a.dSq < b.dSq end)
+        end
+        if #losTargets > 1 then
+            table.sort(losTargets, function(a, b) return a.dSq < b.dSq end)
+        end
+        local bossCount = math.min(#bosses, 16)
+        local losCount  = math.min(#losTargets, 28)
+        net.start("gpnvg_threats")
+        net.writeUInt(bossCount, 5)
+        for i = 1, bossCount do
+            net.writeVector(bosses[i].pos)
+        end
+        net.writeUInt(losCount, 6)
+        for i = 1, losCount do
+            net.writeEntity(losTargets[i].ent)
+            net.writeUInt(losTargets[i].kind, 2)
+        end
+        safeSend(OWN)
+    end
+    local wake
+    net.receive("gpnvg_toggle", function(_, ply)
+        if ply ~= OWN or not isValid(OWN) or not OWN:isAlive() then return end
+        nvgOn = net.readBool()
+        wake()
+        if nvgOn then
+            nextRadarScan = timer.curtime() + 0.05
+        else
+            sendEmptyRadar()
+        end
+        if CONFIG.PLAY_SOUNDS then
+            pcall(OWN.emitSound, OWN, "buttons/lever7.wav", 62, nvgOn and 138 or 112, 0.45)
+        end
+    end)
+    net.receive("gpnvg_showup", function(_, ply)
+        if ply ~= OWN then return end
+        SV.roShowUp = net.readBool()
+        wake()
+    end)
+    net.receive("gpnvg_bat_swap", function(_, ply)
+        if ply ~= OWN or not isValid(OWN) or not OWN:isAlive() then return end
+        local finished = net.readBool()
+        if CONFIG.PLAY_SOUNDS then
+            if finished then
+                pcall(OWN.emitSound, OWN, "items/battery_pickup.wav", 65, 112, 0.55)
+            else
+                pcall(OWN.emitSound, OWN, "buttons/lever7.wav", 60, 96, 0.45)
+            end
+        end
+    end)
+    local function svStep()
+        updateSvGoggles()
+        if isValid(OWN) and OWN:isAlive() then
+            local curHP = (OWN.getHealth and OWN:getHealth()) or 100
+            if curHP == 1 and SV.lastOwnHP >= 15 and hasNearbyPoisonHeadcrab(OWN:getPos()) then
+                notifyOwnerPoisoned(SV.lastOwnHP, 1)
+            end
+            SV.lastOwnHP = curHP
+        else
+            SV.lastOwnHP = 100
+        end
+        if nvgOn and (not isValid(OWN) or not OWN:isAlive()) then
+            nvgOn = false
+            sendEmptyRadar()
+            return
+        end
+        if nvgOn and CONFIG.ENABLE_THREAT_HUD then
+            local now = timer.curtime()
+            if now >= nextRadarScan then
+                nextRadarScan = now + 0.5
+                scanAndSendThreats()
+            end
+        end
+    end
+    local ticking = false
+    local function busy()
+        if not SV.ready then return not SV.failed and not SV.noRoom and isValid(OWN) end
+        return SV.deploy ~= (nvgOn and 1 or 0) or (SV.followMode and SV.drawn) or false
+    end
+    local function tick()
+        svStep()
+        if not busy() then
+            ticking = false
+            hook.remove("tick", "gpnvg_sv_tick")
+        end
+    end
+    function wake()
+        if ticking then return end
+        ticking = true
+        SV.lastT = timer.curtime()
+        hook.add("tick", "gpnvg_sv_tick", tick)
+    end
+    timer.create("gpnvg_sv_idle", 0.1, 0, function()
+        if ticking then return end
+        svStep()
+        if busy() then wake() end
+    end)
+    wake()
+end
+
+-- tracers
+function RO_PART.tracers()
+local SPEED, SLOW = 26000, 15000
+    local on, ratio, r, g, b = false, 1, 255, 80, 40
+    local count, now, marked = 0, {}, {}
+    local function flush()
+        local fresh, me = now, owner()
+        now = {}
+        if not on or not me:isValid() then return end
+        local eye, t = me:getShootPos(), timer.curtime()
+        for i = #marked, 1, -1 do if t - marked[i].t > 0.3 then table.remove(marked, i) end end
+        local out, left, first = {}, {}, false
+        for _, s in ipairs(fresh) do
+            if s.a:getDistanceSqr(eye) < 70 * 70 then
+                if not first then first, count = true, count + 1 end
+                s.d, s.t, s.lit = 0, t, count % ratio == 0
+                marked[#marked + 1] = s
+                if s.lit then out[#out + 1] = s end
+            else left[#left + 1] = s end
+        end
+        for _ = 1, 4 do
+            for i = #left, 1, -1 do
+                local s, best, near = left[i], nil, 90 * 90
+                for _, p in ipairs(marked) do
+                    local d = p.b:getDistanceSqr(s.a)
+                    if d < near and p ~= s then best, near = p, d end
+                end
+                if best then
+                    table.remove(left, i)
+                    s.d, s.t, s.lit, s.on = best.d + (best.b - best.a):getLength(), t, best.lit, true
+                    marked[#marked + 1] = s
+                    if s.lit then out[#out + 1] = s end
+                end
+            end
+        end
+        local n = math.min(#out, 16)
+        if n == 0 or net.getBytesLeft() < 120 + n * 30 then return end
+        local w = me:getActiveWeapon()
+        local hold = w and w:isValid() and w:getHoldType() or ""
+        net.start("ro_tracer")
+        net.writeUInt(r, 8) net.writeUInt(g, 8) net.writeUInt(b, 8)
+        net.writeBool(hold == "pistol" or hold == "revolver" or hold == "duel")
+        net.writeUInt(n, 5)
+        for i = 1, n do
+            local s = out[i]
+            net.writeBool(s.on or false)
+            if s.on then net.writeVector(s.a) net.writeUInt(math.min(65535, math.floor(s.d)), 16) end
+            net.writeVector(s.b)
+        end
+        net.send(nil, true)
+    end
+    local function fired(ent, data)
+        local me = owner()
+        if data.Attacker ~= me then return end
+        if ent ~= me and ent ~= me:getActiveWeapon() then return end
+        local tr = data.Trace
+        if not tr or not tr.StartPos or not tr.HitPos or #now > 40 then return end
+        if #now == 0 then timer.simple(0, flush) end
+        now[#now + 1] = {a = tr.StartPos, b = tr.HitPos}
+    end
+    net.receive("ro_tracer_set", function(_, who)
+        if who ~= owner() then return end
+        on, ratio = net.readBool(), math.max(1, net.readUInt(7))
+        r, g, b = net.readUInt(8), net.readUInt(8), net.readUInt(8)
+        count, now, marked = 0, {}, {}
+        hook.remove("PostEntityFireBullets", "ro_tracers")
+        if on then hook.add("PostEntityFireBullets", "ro_tracers", function(ent, data) pcall(fired, ent, data) end) end
+    end)
+end
+
+-- bullet impacts
+function RO_PART.impacts()
+local KIND = {}
+for kind, names in pairs({
+    stone = {"CONCRETE", "TILE", "DEFAULT", "EGGSHELL"}, metal = {"METAL", "VENT", "GRATE", "COMPUTER", "WARPSHIELD"},
+    earth = {"DIRT", "SAND", "FOLIAGE", "GRASS", "SLOSH"}, snow = {"SNOW"}, wood = {"WOOD"}, glass = {"GLASS"},
+    plastic = {"PLASTIC"}, flesh = {"FLESH", "BLOODYFLESH", "ALIENFLESH", "ANTLION"}}) do
+    for _, n in ipairs(names) do if MAT[n] then KIND[MAT[n]] = kind end end
+end
+local LIST = {"stone", "metal", "earth", "snow", "wood", "glass", "plastic", "flesh"}
+local NUMBER = {}
+for i, k in ipairs(LIST) do NUMBER[k] = i end
+local HL2 = {weapon_pistol = 0.6, weapon_357 = 1.15, weapon_smg1 = 0.65, weapon_ar2 = 0.9, weapon_shotgun = 0.5}
+local function force(w, shots)
+    local c = w and w:isValid() and w:getClass() or ""
+    if HL2[c] then return HL2[c] end
+    if shots > 3 then return 0.55 end
+    local hold = w and w:isValid() and w:getHoldType() or ""
+    if hold == "pistol" or hold == "duel" then return 0.65 end
+    if hold == "revolver" then return 1.1 end
+    local most = w and w:isValid() and w:maxClip1() or 30
+    return most > 0 and most <= 10 and 1.5 or 1
+end
+    local now = {}
+    local function flush()
+        local hits, me = now, owner()
+        now = {}
+        if not me:isValid() then return end
+        local to = find.allPlayers(function(p) return p ~= me and not p:isBot() end)
+        local n = math.min(#hits, 12)
+        if #to == 0 or net.getBytesLeft() < 200 + n * 24 then return end
+        net.start("ro_hits")
+        net.writeUInt(math.floor(force(me:getActiveWeapon(), #hits) * 10), 5)
+        net.writeUInt(n, 4)
+        for i = 1, n do
+            local h = hits[i]
+            net.writeVector(h.at) net.writeUInt(NUMBER[h.kind], 4)
+            for k = 1, 3 do net.writeInt(math.round(h.out[k] * 100), 8) net.writeInt(math.round(h.dir[k] * 100), 8) end
+        end
+        net.send(to, true)
+    end
+    hook.add("PostEntityFireBullets", "ro_impacts", function(ent, data)
+        local me = owner()
+        if data.Attacker ~= me or #now > 24 then return end
+        if ent ~= me and ent ~= me:getActiveWeapon() then return end
+        local tr = data.Trace
+        if not tr or not tr.Hit or tr.HitSky then return end
+        if #now == 0 then timer.simple(0, flush) end
+        now[#now + 1] = {at = tr.HitPos, out = tr.HitNormal, dir = tr.Normal, kind = KIND[tr.MatType] or "stone"}
+    end)
+end
+
+-- server
+    do
+        local ok,why=pcall(RO_PART.nvg)
+        if not ok then pcall(print,"Realism Overhaul: night vision did not start: "..tostring(type(why)=="table" and why.message or why)) end
+    end
+    -- one copy per owner
+    hook.add("remote","ro_one_copy",function(from,who,tag)
+        if tag~="ro_here" or who~=owner() or not isValid(from) or from:entIndex()==chip():entIndex() then return end
+        hook.remove("remote","ro_one_copy")
+        pcall(print,"Realism Overhaul: a newer copy was placed, this one is taken away.")
+        timer.simple(0,function() pcall(function() chip():remove() end) end)
+    end)
+    timer.simple(0.5,function() pcall(hook.runRemote,nil,"ro_here") end)
+    local function isSpace(byte)
+        return byte==32 or (byte>=9 and byte<=13)
+    end
+    local function command(text)
+        local first,last=1,#text
+        while first<=last and isSpace(string.byte(text,first)) do first=first+1 end
+        while last>=first and isSpace(string.byte(text,last)) do last=last-1 end
+        return string.lower(string.sub(text,first,last))
+    end
+    local function isWeaponsCommand(text) return command(text)=="!weapons" end
+    local ownHud=true
+    hook.add("playerspawn","weapons_relink",function(ply)
+        if ply==owner() and ownHud then timer.simple(0.5,function() if ply:isValid() and ownHud then pcall(enableHud,ply,true) end end) end
+    end)
+    -- hud sharing
+    local hudAsked,hudTold,hudShare={},{},false
+    local pad,padFor,padUntil
+    local function padHome()
+        padFor=nil
+        timer.remove("weapons_hud_pad")
+        hook.remove("keypress","weapons_hud_pad_key")
+        if pad and pad:isValid() then
+            pcall(function() pad:setPos(chip():getPos()) end)
+            pcall(function() pad:setSolid(false) end)
+            pcall(function() pad:setMaterial("models/effects/vol_light001") end)
+            pcall(function() pad:setRenderMode(4) pad:setColor(Color(255,255,255,0)) end)
+        end
+    end
+    -- hud share button
+    local function padSpot(ply)
+        local eye,ang=ply:getEyePos(),ply:getEyeAngles()
+        local ok,shoot=pcall(ply.getShootPos,ply)
+        if ok and shoot then eye=shoot end
+        local dir=ang:getForward()
+        local reach=36
+        local okT,tr=pcall(trace.line,eye,eye+dir*(reach+8),function(e) return e~=pad and not e:isPlayer() and not e:isVehicle() end)
+        if okT and tr and tr.Hit then reach=math.max((tr.HitPos-eye):getLength()-8,14) end
+        return eye+dir*reach,Angle(ang[1]-90,ang[2],0)
+    end
+    local padWatch
+    local function hudButton(ply,what)
+        if not (pad and pad:isValid()) then
+            local ok,made=pcall(prop.createComponent,chip():getPos(),Angle(0,0,0),"starfall_hud","models/bull/dynamicbuttonsf.mdl",true)
+            if not ok or not made then
+                pcall(print,what..": the server would not let the chip make a HUD button ("..string.sub(tostring(made),1,90).."). They can still press E on the chip and tick Allow.")
+                return false
+            end
+            local linked,why=pcall(function() made:linkComponent(chip()) end)
+            if not linked then
+                pcall(function() made:remove() end)
+                pcall(print,what..": the HUD button could not be linked to the chip ("..string.sub(tostring(why),1,90)..").")
+                return false
+            end
+            pad=made
+        end
+        local okS,spot,turn=pcall(padSpot,ply)
+        if not okS then
+            local facing=Angle(0,ply:getEyeAngles()[2],0)
+            spot,turn=ply:getPos()+facing:getForward()*42+Vector(0,0,46),Angle(-90,facing[2],0)
+        end
+        local moved,why=pcall(function() pad:setPos(spot) end)
+        if not moved then
+            pcall(print,what..": the HUD button could not be moved to them ("..string.sub(tostring(why),1,90).."). It is at the chip; E on it works there.")
+            pcall(function() pad:setSolid(true) end)
+            return false
+        end
+        pcall(function() pad:setAngles(turn) end)
+        pcall(function() pad:setFrozen(true) end)
+        pcall(function() pad:setSolid(true) end)
+        pcall(function() pad:setMaterial("") end)
+        pcall(function() pad:setColor(Color(255,255,255,255)) pad:setRenderMode(0) end)
+        padFor,padUntil=ply,timer.curtime()+10
+        padWatch()
+        pcall(print,what.." is floating in front of "..string.sub(ply:getName(),1,32).." for 10 seconds (E on it).")
+        return true
+    end
+    local function hudOffer(ply)
+        if not (ply and ply:isValid()) or ply==owner() then return end
+        local now=timer.curtime()
+        if hudAsked[ply] and now-hudAsked[ply]<3 then return end
+        hudAsked[ply]=now
+        if not hudShare then
+            if not hudTold[ply] or now-hudTold[ply]>60 then
+                hudTold[ply]=now
+                pcall(print,string.sub(ply:getName(),1,32).." asked for the HUD, but sharing is OFF. Type !hudshare (or !weapons, SYSTEM page) to switch it on.")
+            end
+            return
+        end
+        if padFor and padFor~=ply and padFor:isValid() and padUntil and now<padUntil then return end
+        local put=hudButton(ply,string.sub(ply:getName(),1,32).." asked for the HUD: the button")
+        if net.getBytesLeft()>200 then
+            net.start("weapons_hud_v7") net.writeBool(true)
+            net.writeUInt(put and pad and pad:isValid() and pad:entIndex() or 0,16)
+            net.send(ply)
+        end
+    end
+    hook.add("playerchat","weapons_hud_chat",function(ply,text)
+        if type(text)=="string" and #text<=32 and command(text)=="!hudrequest" then hudOffer(ply) end
+    end)
+    hook.add("starfallused","weapons_hud_use",function(activator,used)
+        if used==chip() and activator and activator:isValid() and activator:isPlayer() then hudOffer(activator) end
+    end)
+    local function setShare(on)
+        if on==hudShare then return end
+        hudShare=on
+        if not on then padHome() end
+        if net.getBytesLeft()>200 then net.start("weapons_hud_share_all") net.writeBool(on) net.send() end
+    end
+    net.receive("weapons_free_v7",function(len,who)
+        if who~=owner() then return end
+        local p,y=net.readFloat(),net.readFloat()
+        if type(p)~="number" or type(y)~="number" or p-p~=0 or y-y~=0 then return end
+        pcall(function() who:setEyeAngles(Angle(math.max(-89,math.min(89,p)),y%360,0)) end)
+    end)
+    net.receive("weapons_hud_share",function(len,ply)
+        if ply~=owner() then return end
+        setShare(net.readBool())
+    end)
+    -- hud link
+    local function padUsed(ply)
+        if ply==padFor and padUntil then padUntil=math.min(padUntil,timer.curtime()+3) end
+    end
+    hook.add("hudconnected","weapons_hud_pad",function(_,ply) padUsed(ply) end)
+    padWatch=function()
+        hook.add("keypress","weapons_hud_pad_key",function(ply,key) if padFor and ply==padFor and key==32 then padUsed(ply) end end)
+        timer.create("weapons_hud_pad",0.12,0,function()
+            if not padFor then padHome() return end
+            if timer.curtime()>padUntil or not padFor:isValid() then padHome() return end
+            if pad and pad:isValid() then
+                pcall(function()
+                    local spot,turn=padSpot(padFor)
+                    pad:setPos(spot) pad:setAngles(turn)
+                end)
+            end
+        end)
+    end
+    -- weapon drop on death
+    local dropOn,dropModel,dropped=true,nil,nil
+    local function dropNote(w)
+        pcall(function()
+            if not (w and w:isValid()) then return end
+            local m=w:getWorldModel()
+            if type(m)=="string" and #m>4 then dropModel=m end
+        end)
+    end
+    local function dropClear()
+        pcall(function() if dropped and dropped:isValid() then dropped:remove() end end)
+        dropped=nil
+    end
+    pcall(function() dropNote(owner():getActiveWeapon()) end)
+    hook.add("PlayerSwitchWeapon","weapons_drop_track",function(who,_,new)
+        if who==owner() then dropNote(new) end
+    end)
+    hook.add("playerspawn","weapons_drop_spawn",function(who)
+        if who~=owner() then return end
+        dropClear()
+        timer.simple(0.5,function() pcall(function() if who:isValid() then dropNote(who:getActiveWeapon()) end end) end)
+    end)
+    hook.add("PlayerDeath","weapons_drop",function(who)
+        if who~=owner() or not dropOn or not dropModel then return end
+        pcall(function()
+            dropClear()
+            if not prop.canSpawn() then return end
+            local pos,ang=who:getPos()+Vector(0,0,40),who:getAngles()
+            local id=who:lookupAttachment("anim_attachment_RH")
+            if id and id>0 then
+                local at,turn=who:getAttachment(id)
+                if at then pos,ang=at,turn or ang end
+            end
+            local made=prop.create(pos,ang,dropModel,false)
+            if not made then return end
+            dropped=made
+            pcall(function() made:setCollisionGroup(11) end)
+            pcall(function()
+                local ph=made:getPhysicsObject()
+                if ph and ph:isValid() then ph:setVelocity(Vector(0,0,0)) end
+            end)
+        end)
+    end)
+    local painVoice=true
+    local rollOn=true
+    local saidAt={}
+    hook.add("playersay", "weapons_console", function(ply, text)
+        local said=#text<=32 and command(text)
+        local carry=said=="!sling" and 2 or ((said=="!lowleft" or said=="!low") and 3) or (said=="!lowready" and 1) or (said=="!lowcarry" and 4) or (said=="!up" and 0)
+        if ply == owner() and carry then
+            if net.getBytesLeft()>200 then net.start("weapons_carry_v7") net.writeUInt(carry,3) net.send(ply) end
+            return ""
+        end
+        if ply == owner() and (said=="!thirdperson" or said=="!3p") then
+            if net.getBytesLeft()>200 then net.start("weapons_third_v7") net.send(ply) end
+            return ""
+        end
+        if ply == owner() and (said=="!helmetcam" or said=="!helmet") then
+            if net.getBytesLeft()>200 then net.start("weapons_helmet") net.send(ply) end
+            return ""
+        end
+        if ply == owner() and isWeaponsCommand(text) then
+            ownHud=true
+            pcall(enableHud, ply, true)
+            if net.getBytesLeft()>200 then net.start("weapons_toggle_v7") net.send(ply) end
+            return ""
+        end
+        if (said=="!hudoff" or said=="!hudhelp") and ply~=owner() then
+            local now=timer.curtime()
+            if saidAt[ply] and now-saidAt[ply]<3 then return end
+            saidAt[ply]=now
+        end
+        if said=="!hudoff" and ply~=owner() and ply:isValid() and net.getBytesLeft()>200 then
+            net.start("weapons_hud_v7") net.writeBool(false) net.send(ply)
+        elseif said=="!hudrequest" and ply~=owner() then
+            hudOffer(ply)
+        elseif said=="!hud" and ply==owner() then
+            ownHud=not ownHud
+            pcall(enableHud,ply,ownHud)
+            pcall(print,ownHud and "Realism Overhaul ON for you" or "Realism Overhaul OFF for you (!hud brings it back)")
+            return ""
+        elseif said=="!hudshare" and ply==owner() then
+            setShare(not hudShare)
+            pcall(print,hudShare and "HUD sharing ON: others can type !hudrequest or press E on the chip" or "HUD sharing OFF")
+            return ""
+        elseif said=="!hudhelp" and ply:isValid() then
+            if net.getBytesLeft()>200 then net.start("weapons_hudhelp_v7") net.send(ply) end
+            if ply==owner() then return "" end
+        elseif said=="!weapondrop" and ply==owner() then
+            dropOn=not dropOn
+            if not dropOn then dropClear() end
+            pcall(print,dropOn and "Weapon drop on death ON" or "Weapon drop on death OFF")
+            return ""
+        elseif said=="!croll" and ply==owner() then
+            rollOn=not rollOn
+            pcall(print,rollOn and "Combat roll ON (crouch while sprinting)" or "Combat roll OFF")
+            return ""
+        elseif said=="!painvoice" and ply==owner() then
+            painVoice=not painVoice
+            pcall(print,painVoice and "Hit voice lines ON" or "Hit voice lines OFF")
+            return ""
+        end
+    end)
+    local calib
+    local pending,broadcast,askedAt = {},false,{}
+    local syncKick
+    local function flush()
+        if not calib then return end
+        local list
+        if not broadcast then
+            list={}
+            for p in pairs(pending) do if p:isValid() then list[#list+1]=p end end
+            if #list==0 then pending={} return end
+        end
+        if net.getBytesLeft()<#calib+64 then timer.simple(0.6,syncKick) return end
+        pending,broadcast={},false
+        net.start("aim_sync_down")
+        net.writeUInt(#calib,16)
+        if #calib>0 then net.writeData(calib,#calib) end
+        net.send(list)
+    end
+    syncKick=function() if not timer.exists("aim_sync_flush") then timer.create("aim_sync_flush",0.5,1,flush) end end
+    net.receive("aim_sync_up",function(len,ply)
+        if ply~=owner() then return end
+        local n=net.readUInt(16)
+        if n>16000 then return end
+        calib=n>0 and net.readData(n) or ""
+        broadcast=true
+        flush()
+    end)
+    net.receive("aim_sync_req",function(len,ply)
+        if not (ply and ply:isValid()) then return end
+        local now=timer.curtime()
+        if askedAt[ply] and now-askedAt[ply]<10 then return end
+        askedAt[ply]=now
+        pending[ply]=true
+        syncKick()
+    end)
+    local posture={stance=0,prone=false}
+    local function tellPosture(what,to)
+        if net.getBytesLeft()<200 then
+            if not timer.exists("ro_posture") then timer.create("ro_posture",0.6,1,function() tellPosture("stance") tellPosture("prone") end) end
+            return
+        end
+        if what=="stance" then net.start("aim_stance_all") net.writeUInt(posture.stance,4)
+        else net.start("ro_prone_all") net.writeBool(posture.prone) end
+        if not pcall(net.send,to) then pcall(net.abort) end
+    end
+    net.receive("aim_stance",function(len,ply)
+        if ply~=owner() then return end
+        posture.stance=net.readUInt(4)
+        tellPosture("stance")
+    end)
+    hook.add("ClientInitialized","ro_posture",function(ply)
+        if not (ply and ply:isValid()) or ply==owner() then return end
+        if posture.stance~=0 then tellPosture("stance",ply) end
+        if posture.prone then tellPosture("prone",ply) end
+    end)
+    do
+        local was
+        net.receive("ro_prone",function(len,ply)
+            if ply~=owner() then return end
+            local on=net.readBool()
+            pcall(function()
+                if on and not was then
+                    was=ply:getCrouchedWalkSpeed()
+                    ply:setCrouchedWalkSpeed(was*0.45)
+                elseif not on and was then
+                    ply:setCrouchedWalkSpeed(was)
+                    was=nil
+                end
+            end)
+            posture.prone=on
+            tellPosture("prone")
+        end)
+        hook.add("removed","ro_prone_speed",function()
+            if was then pcall(function() owner():setCrouchedWalkSpeed(was) end) end
+        end)
+    end
+    local lastBlast={}
+    hook.add("EntityTakeDamage","weapons_blast",function(target,attacker,inflictor,amount,kind,position)
+        if not (target and target:isValid() and target:isPlayer()) then return end
+        if not kind or bit.band(kind,64)==0 or (amount or 0)<=0 or not target:isHUDActive() then return end
+        local now=timer.curtime()
+        if lastBlast[target] and now-lastBlast[target]<0.4 then return end
+        local centre=target:getPos()+Vector(0,0,36)
+        local dist=position and (position-centre):getLength() or 999
+        local src=position
+        if inflictor and inflictor:isValid() and not inflictor:isPlayer() then
+            local d2=(inflictor:getPos()-centre):getLength()
+            if d2<dist then dist,src=d2,inflictor:getPos() end
+        end
+        if dist>350 or net.getBytesLeft()<200 then return end
+        lastBlast[target]=now
+        net.start("aim_blast") net.writeFloat(dist) net.writeVector(src or centre) net.send(target)
+    end)
+    local lastAll={}
+    local fought={}
+    local function pair(a,b) a,b=a:entIndex(),b:entIndex() return a<b and a*256+b or b*256+a end
+    hook.add("EntityTakeDamage","weapons_limb",function(target,attacker,inflictor,amount,kind)
+        if not (target and target:isValid() and target:isPlayer()) or (amount or 0)<=0 then return end
+        if attacker and attacker:isValid() and attacker~=target and attacker:isPlayer() then fought[pair(attacker,target)]=timer.curtime()+30 end
+        if not target:isHUDActive() or net.getBytesLeft()<200 then return end
+        kind=kind or 0
+        local group=10
+        if bit.band(kind,2)~=0 or bit.band(kind,536870912)~=0 then
+            group=target:lastHitGroup() or 2
+            if group<1 or group>7 then group=2 end
+        elseif bit.band(kind,32)~=0 then group=8
+        elseif bit.band(kind,64)~=0 then group=9
+        elseif bit.band(kind,4+128)~=0 then group=2 end
+        if group==10 then
+            local now=timer.curtime()
+            if lastAll[target] and now-lastAll[target]<0.1 then return end
+            lastAll[target]=now
+        end
+        net.start("ro_limb") net.writeUInt(group,4) net.writeUInt(math.min(1023,math.ceil(amount)),10) net.send(target)
+    end)
+    local lastSnap,snapFaults={},0
+    local heads,headsAt={},-1
+    local function headList(now)
+        if now-headsAt<0.15 and now>=headsAt then return heads end
+        headsAt=now
+        local n=0
+        for _,p in ipairs(find.allPlayers()) do
+            if p:isAlive() and p:isHUDActive() then
+                local e=p:getShootPos()
+                n=n+1
+                local h=heads[n] or {}
+                heads[n]=h
+                h[1],h[2],h[3],h[4]=p,e[1],e[2],e[3]
+            end
+        end
+        for i=n+1,#heads do heads[i]=nil end
+        return heads
+    end
+    local shotTick,shots,calmAt=-1,0,0
+    hook.add("PostEntityFireBullets","weapons_snap",function(ent,data)
+        local tick=timer.curtime()
+        if tick~=shotTick then
+            shotTick,shots=tick,0
+            if (cpuTotalAverage or cpuAverage)()>0.4*cpuMax() then calmAt=tick+0.5 end
+        end
+        shots=shots+1
+        if shots>4 or tick<calmAt and calmAt-tick<1 then return end
+        local ok=pcall(function()
+            local tr=data.Trace
+            if not tr then return end
+            local a,b=tr.StartPos,tr.HitPos
+            if not a or not b then return end
+            local d=b-a
+            local len2=d:dot(d)
+            if len2<3600 then return end
+            local shooter=data.Attacker
+            if not (shooter and shooter:isValid()) then shooter=ent end
+            local struck,person=tr.Entity,nil
+            local now=timer.curtime()
+            local ax,ay,az,dx,dy,dz=a[1],a[2],a[3],d[1],d[2],d[3]
+            for _,h in ipairs(headList(now)) do
+                local p,ex,ey,ez=h[1],h[2]-ax,h[3]-ay,h[4]-az
+                local k=math.max(0,math.min(1,(ex*dx+ey*dy+ez*dz)/len2))
+                local rx,ry,rz=ex-dx*k,ey-dy*k,ez-dz*k
+                if rx*rx+ry*ry+rz*rz<202500 and p~=shooter and p~=ent and p:isValid() and p:isAlive() and not (lastSnap[p] and now-lastSnap[p]<0.05) then
+                    local eye=p:getShootPos()
+                    local t=math.max(0,math.min(1,(eye-a):dot(d)/len2))
+                    local c=a+d*t
+                    if (eye-c):getLength()<320 and t*math.sqrt(len2)>60 then
+                        if net.getBytesLeft()<200 then return end
+                        lastSnap[p]=now
+                        if person==nil then person=shooter and shooter:isValid() and shooter:isPlayer() or false end
+                        net.start("aim_snap")
+                        net.writeVector(c)
+                        net.writeUInt(math.min(65535,math.floor(t*math.sqrt(len2))),16)
+                        net.writeUInt(math.max(0,math.min(255,math.floor(tonumber(data.Damage) or 0))),8)
+                        net.writeBool(struck==p)
+                        net.writeBool(person and (fought[pair(shooter,p)] or 0)>now)
+                        net.writeUInt(person and shooter:entIndex() or 0,8)
+                        net.send(p)
+                    end
+                end
+            end
+        end)
+        if not ok then
+            snapFaults=snapFaults+1
+            if snapFaults>=5 then hook.remove("PostEntityFireBullets","weapons_snap") end
+        end
+    end)
+    do
+        local ROLL_TIME,COOLDOWN=0.6,0.6
+        local readyAt=0
+        local function go(ply,now)
+            readyAt=now+ROLL_TIME+COOLDOWN
+            local flat=Angle(0,ply:getEyeAngles().y,0)
+            local fwd,right=flat:getForward(),flat:getRight()
+            local dir=Vector()
+            if ply:keyDown(IN_KEY.FORWARD) then dir=dir+fwd end
+            if ply:keyDown(IN_KEY.BACK) then dir=dir-fwd end
+            if ply:keyDown(IN_KEY.MOVERIGHT) then dir=dir+right end
+            if ply:keyDown(IN_KEY.MOVELEFT) then dir=dir-right end
+            if dir:getLength()<0.01 then local v=ply:getVelocity() dir=Vector(v.x,v.y,0) end
+            if dir:getLength()<0.01 then dir=fwd end
+            dir=Vector(dir.x,dir.y,0):getNormalized()
+            if net.getBytesLeft()<200 then return end
+            net.start("ro_roll")
+            net.writeFloat(dir:getAngle().y)
+            net.writeFloat(ROLL_TIME)
+            net.writeFloat(dir:dot(fwd))
+            net.writeFloat(dir:dot(right))
+            net.send()
+        end
+        local function can(ply)
+            return rollOn and ply==owner() and ply:isValid() and ply:isAlive() and not ply:inVehicle() and timer.curtime()>=readyAt
+        end
+        hook.add("KeyPress","weapons_roll",function(ply,key)
+            if key~=IN_KEY.DUCK or not can(ply) then return end
+            local v=ply:getVelocity()
+            if ply:isOnGround() and ply:keyDown(IN_KEY.SPEED) and Vector(v.x,v.y,0):getLength()>120 then go(ply,timer.curtime()) end
+        end)
+        hook.add("OnPlayerHitGround","weapons_roll",function(ply,_,_,speed)
+            if (speed or 0)>550 and can(ply) then go(ply,timer.curtime()) end
+        end)
+    end
+    local VOICE={
+        arm={"myarm01","myarm02"}, leg={"myleg01","myleg02"}, gut={"mygut02","hitingut01","hitingut02"},
+        other={"ow01","ow02","pain01","pain02","pain03","pain04","pain05","pain06","pain07","pain08","pain09"}}
+    local PART={[1]="other",[2]="other",[3]="gut",[4]="arm",[5]="arm",[6]="leg",[7]="leg"}
+    local shotAt,spokeAt={},{}
+    hook.add("EntityTakeDamage","weapons_pain_mark",function(target,attacker,inflictor,amount,kind)
+        if not painVoice or not (target and target:isValid() and target:isPlayer()) then return end
+        if kind and (bit.band(kind,2)~=0 or bit.band(kind,536870912)~=0) then shotAt[target]=timer.curtime() end
+    end)
+    hook.add("PlayerHurt","weapons_pain_voice",function(target,attacker,health)
+        if not painVoice or not (target and target:isValid()) or target~=owner() and not target:isHUDActive() then return end
+        local now=timer.curtime()
+        if not shotAt[target] or now-shotAt[target]>0.1 or (health or 0)<=0 then return end
+        if spokeAt[target] and now-spokeAt[target]<2.5 then return end
+        pcall(function()
+            local part=PART[target:lastHitGroup()]
+            if not part then return end
+            if part=="other" and math.random()>0.6 then return end
+            local model=string.lower(target:getModel() or "")
+            local voice="male01"
+            for _,k in ipairs({"female","alyx","mossman","chell"}) do
+                if string.find(model,k,1,true) then voice="female01" break end
+            end
+            local list=VOICE[part]
+            local path="vo/npc/"..voice.."/"..list[math.random(#list)]..".wav"
+            spokeAt[target]=now
+            if not pcall(function() target:emitSound(path,78,math.random(96,104),1) end) then
+                if sound.emitSound then pcall(sound.emitSound,path,target:getPos()+Vector(0,0,60),78,math.random(96,104),1) end
+            end
+        end)
+    end)
+    hook.add("PlayerDisconnected","ro_forget",function(p)
+        hudAsked[p],hudTold[p],saidAt[p],askedAt[p],pending[p]=nil,nil,nil,nil,nil
+        lastAll[p]=nil
+        lastBlast[p],lastSnap[p],shotAt[p],spokeAt[p]=nil,nil,nil,nil
+        if p==padFor then padHome() end
+    end)
+RO_PART.tracers()
+RO_PART.impacts()
