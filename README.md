@@ -22,3 +22,7 @@ Other players see your body poses if they allow your chip. You see your own in t
 - Akko The Fixer and RoryMercury: the GPNVG-18 night vision chip that the night vision part is built on
 
 Thank you to them, and to the NPCZ players who tested it.
+
+## Licence
+
+MIT, see `LICENSE`. The night vision part is based on work by Akko The Fixer and RoryMercury and stays under their terms.

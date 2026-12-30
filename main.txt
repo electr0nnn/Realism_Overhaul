@@ -17,6 +17,10 @@
 -- akko the fixer and rorymercury for the night vision
 -- the players of npcz who tested it and told us what was wrong
 
+-- licence
+-- mit, copyright 2026 electr0n, see the license file
+-- the night vision part stays under the terms of its authors
+
 if CLIENT then
     local make = render.createFont
     render.createFont = function(face, size, ...)
