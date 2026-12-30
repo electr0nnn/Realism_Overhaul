@@ -4,7 +4,7 @@
 --@include server.txt
 --@include client.txt
 
--- realism overhaul 1.0
+-- realism overhaul 1.0.1
 -- weapon handling, body poses, cameras, hud and sound for hl2 and m9k weapons
 -- place the chip, press e on it or type !hudhelp for the list of keys
 -- !weapons opens the settings, f6 does the same
@@ -37,20 +37,47 @@ do
     local FIRST = {hudshoulddraw = true, calcview = true, calcviewmodelview = true, inputbindpressed = true, entityemitsound = true, adjustmousesensitivity = true}
     local EXTRA = {predrawhud = true, drawhud = true, postdrawhud = true, postdrawopaquerenderables = true, postdrawtranslucentrenderables = true, postentityfirebullets = CLIENT, entityfirebullets = CLIENT}
     RO_BRAKE = false
+    RO_REST = false
+    local ALWAYS = {calcview = true, calcviewmodelview = true, hudshoulddraw = true, inputbindpressed = true, removed = true,
+        playerdeath = true, hudconnected = true, huddisconnected = true, remote = true, playerchat = true, playersay = true,
+        inputpressed = true, inputreleased = true, clientinitialized = true, playerdisconnected = true,
+        predrawviewmodels = true, playerswitchweapon = true, playerspawn = true, doanimationevent = true, keypress = true, starfallused = true, permissionrequest = true}
+    -- errors are contained
+    local fails = {}
+    local function failed(what, err)
+        local n = (fails[what] or 0) + 1
+        fails[what] = n
+        if n == 1 then pcall(print, "Realism Overhaul: " .. what .. ": " .. tostring(type(err) == "table" and err.message or err)) end
+        return n >= 20
+    end
+    local function guard(what, fn)
+        if type(fn) ~= "function" then return fn end
+        return function(...)
+            local ok, a, b, c = pcall(fn, ...)
+            if ok then return a, b, c end
+            failed(what, a)
+        end
+    end
+    local receive, create, simple = net.receive, timer.create, timer.simple
+    net.receive = function(name, fn) return receive(name, guard("net " .. tostring(name), fn)) end
+    timer.create = function(name, delay, reps, fn, ...) return create(name, delay, reps, guard("timer " .. tostring(name), fn), ...) end
+    timer.simple = function(delay, fn) return simple(delay, guard("timer", fn)) end
     local KEEP = {weapons_helmet_head = true, weapons_console_draw = true, weapons_reticle = true, weapons_third_crosshair = true,
         weapons_combat_hud_draw = true, weapons_wheel_draw = true, weapons_carry_draw = true, gpnvg_draw_locked = true, gpnvg_tactical_hud = true}
     local function enter(event)
-        local first, extra = FIRST[event], EXTRA[event]
+        local first, extra, always = FIRST[event], EXTRA[event], SERVER or ALWAYS[event]
         return function(...)
             local list = lists[event]
-            if not list then return end
+            if not list or RO_REST and not always then return end
             local skip, a, b, c = extra and RO_BRAKE, nil, nil, nil
             for i = 1, #list do
                 local e = list[i]
                 local fn = e[2]
                 if fn and not (skip and not KEEP[e[1]]) then
-                    local x, y, z = fn(...)
-                    if x ~= nil and a == nil then
+                    local ok, x, y, z = pcall(fn, ...)
+                    if not ok then
+                        if failed(event .. " " .. e[1], x) then e[2] = nil end
+                    elseif x ~= nil and a == nil then
                         if first then return x, y, z end
                         a, b, c = x, y, z
                     end
@@ -83,35 +110,38 @@ do
     -- load limit
     if CLIENT then
         local ALL = 0.006
-        local chips, listAt, at, mine = {}, -9, -9, chip():getOwner()
+        local chips, listAt, at = {}, -9, -9
         RO_LOAD = {full = 0, all = 0}
         local function average(e) return e:getQuotaAverage() end
-        real.add("think", "ro_brake", function()
+        real.add("think", "ro_brake", guard("load limit", function()
             local now, L = timer.realtime(), RO_LOAD
             if now - at < 0.05 then return end
             at = now
             local own = (cpuTotalAverage or cpuAverage)()
             if now - listAt > 2 then
                 listAt, chips = now, {}
+                local okm, me = pcall(function() return chip():getOwner() end)
                 local ok, list = pcall(find.byClass, "starfall_processor")
                 for _, e in ipairs(ok and list or {}) do
                     local ok2, who = pcall(e.getOwner, e)
-                    if ok2 and who ~= mine then chips[#chips + 1] = {e, who} end
+                    chips[#chips + 1] = {e, okm and ok2 and who == me and "me" or ok2 and who or "nobody"}
                 end
             end
-            local all, by, most = own, {}, 0
+            local all, by, most = 0, {}, 0
             for i = 1, #chips do
                 local ok, a = pcall(average, chips[i][1])
                 if ok and type(a) == "number" then
                     local who = chips[i][2]
-                    by[who] = (by[who] or 0) + a
-                    all, most = all + a, math.max(most, by[who])
+                    all = all + a
+                    if who ~= "me" then by[who] = (by[who] or 0) + a most = math.max(most, by[who]) end
                 end
             end
+            all = math.max(all, own)
             L.all = all / ALL
-            L.full = math.max(own / cpuMax(), own >= most and L.all or 0)
+            L.full = math.max(own / cpuMax(), own >= most * 0.8 and L.all or 0)
             if L.full > 0.78 then RO_BRAKE = true elseif L.full < 0.6 then RO_BRAKE = false end
-        end)
+            if L.full > 0.9 then RO_REST = true elseif L.full < 0.75 then RO_REST = false end
+        end))
     end
 end
 if SERVER then
