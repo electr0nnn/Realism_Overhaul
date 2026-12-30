@@ -8103,6 +8103,7 @@ do (function()
     -- support hand grip
     RL.fore={m9k_ump45={1,0,"post"},m9k_kac_pdw={1,0,"post"},m9k_ares_shrike={5.3,0,"post"},m9k_auga3={-1.7,0,"post"},m9k_usc={-2.2,0,"post"},
         m9k_mp7={-3.2,0,"post"},m9k_mp9={-6.7,0,"post"},m9k_smgp90={-6,0,"post"},m9k_magpulpdr={-4.5,0,"post"},m9k_uzi={-4,0},m9k_tec9={-3,0},m9k_famas={-4,0},m9k_l85={-4,0}}
+    RL.low={cidle_rpg=1,cwalk_rpg=1,cidle_ar2=1,cwalk_ar2=1,cidle_smg1=1,cwalk_smg1=1,cidle_shotgun=1,cwalk_shotgun=1,cidle_crossbow=1,cwalk_crossbow=1}
     function RL.hold(now,reload)
         if not RL.free then
             RL.free=true
@@ -8121,10 +8122,10 @@ do (function()
         if inertia.magHeld then pcall(inertia.magHeld) end
         local kind=RL.kind
         RL.on,RL.kind=nil,nil
-        if not RL.foreOn then RL.let(kind) end
+        if not RL.foreOn and not RL.lowOn then RL.let(kind) end
     end
     function RL.let(kind)
-        RL.foreOn=nil
+        RL.foreOn,RL.lowOn=nil,nil
         if RL.free then
             RL.free=nil
             if RL.still and (B.stow or kind=="shell" and RL.stage~="last" or timer.curtime()<(RL.ends or 0)-0.1) then RL.fade=timer.realtime()+0.36 return end
@@ -8145,7 +8146,7 @@ do (function()
     function RL.step(now)
         if RL.fade and now>=RL.fade then
             RL.fade=nil
-            if RL.on or RL.foreOn then return end
+            if RL.on or RL.foreOn or RL.lowOn then return end
             RL.still=nil pcall(OWNER.resetGesture,OWNER,6)
             pcall(OWNER.setupBones,OWNER) READ.tick=READ.tick+1
             if B.ease then B.ease.ask=true end
@@ -8677,7 +8678,7 @@ do (function()
             FL.had=FL.on
         end
         if RL.on and (PRONE.busy() or JUMP.on~=0 or inertia.prone and OWNER==ply) then RL.stop() end
-        if RL.foreOn and (PRONE.busy() or JUMP.on~=0 or inertia.prone and OWNER==ply) then RL.let() end
+        if (RL.foreOn or RL.lowOn) and (PRONE.busy() or JUMP.on~=0 or inertia.prone and OWNER==ply) then RL.let() end
         RL.step(now)
         if B.slung and (OWNER==ply and inertia.prone or OWNER~=ply and B.remoteProne) then
             slingOff() clear()
@@ -8846,12 +8847,13 @@ do (function()
         HANDGUN.own=B.pins
         HANDGUN.look(now,dt)
         local rl=RL.look(now,mode=="weapon" and (B.long and B.barrel and cfg.tactical==1 or B.pistol and support>0.9) and not B.oneHand and (not B.slung or B.pistol or RL.on) and not B.stow and not PRONE.busy() and JUMP.on==0)
-        if rl and not RL.free and B.run+sw[2]+sw[3]>0.03 then rl=false end
-        if B.seq=="cidle_rpg" or B.seq=="cwalk_rpg" then RL.kneel=now+0.4 end
+        if rl and (not RL.free or RL.lowOn) and B.run+sw[2]+sw[3]>0.03 then rl=false end
+        if RL.low[B.seq or ""] then RL.kneel=now+0.4 end
         local fore=(RL.fore[B.heldClass or ""] or now<(RL.kneel or 0)) and mode=="weapon" and B.long and B.barrel and not B.oneHand and cfg.tactical==1 and not B.slung and not B.stow
             and sw[3]<=0.01 and B.run<=0.01 and (B.rd or 0)>0.6 and now-(B.heldAt or 0)>0.4 and not PRONE.busy() and JUMP.on==0
-        if rl or fore then RL.hold(now,rl) RL.foreOn=fore or nil elseif RL.foreOn then RL.let() end
-        rl=rl or fore
+        local low=sw[3]>0.01 and mode=="weapon" and B.long and B.barrel and not B.oneHand and cfg.tactical==1 and not B.slung and not B.stow and B.run<=0.01 and not PRONE.busy() and JUMP.on==0
+        if rl or fore or low then RL.hold(now,rl) RL.foreOn,RL.lowOn=fore or nil,low or nil elseif RL.foreOn or RL.lowOn then RL.let() end
+        rl=rl or fore or low
         B.pinned=not rl and not (B.pistol and B.slung) and (HANDGUN.pinned(B.seq) or B.hold~="pistol" and not HANDGUN.free[B.seq or ""])
         if B.seqIs~=B.seq then
             local was=B.seqIs
@@ -9699,6 +9701,90 @@ do (function()
         local f1,f2,f3,l1,l2,l3,u1,u2,u3=basis(is)
         return math.deg(math.acos(clamp((a1*f1+a2*f2+a3*f3+b1*l1+b2*l2+b3*l3+c1*u1+c2*u2+c3*u3-1)/2,-1,1)))
     end
+    -- how the arms are rolled
+    local ROLL={L={0,0,"L_UpperArm","L_Forearm","L_Hand",rest=-15},R={0,0,"R_UpperArm","R_Forearm","R_Hand",rest=-68},on=true}
+    B.roll=ROLL
+    function ROLL.apart(p,q) for _ in next,EMPTY do end
+        return math.deg(math.max(math.acos(clamp(V3.dot(p:getForward(),q:getForward()),-1,1)),math.acos(clamp(V3.dot(p:getUp(),q:getUp()),-1,1))))
+    end
+    function ROLL.turn(f,u,v) for _ in next,EMPTY do end
+        return math.deg(math.atan2(V3.dot(f,V3.cross(u,v)),V3.dot(u,v)-V3.dot(u,f)*V3.dot(v,f)))
+    end
+    function ROLL.along(f,g,u) for _ in next,EMPTY do end
+        return u-(f+g)*(V3.dot(u,g)/math.max(1+V3.dot(f,g),0.02))
+    end
+    function ROLL.go(new,dt)
+        local done=false
+        local C=new.Spine4
+        if not C or not ROLL.on then return end
+        local cf,cl,cu=C:getForward(),C:getRight(),C:getUp()
+        for s=1,2 do
+            local S=s==1 and ROLL.L or ROLL.R
+            local U,F,H=new[S[3]],new[S[4]],new[S[5]]
+            if U and F and H then
+                local iu,jf,ih=B.idx[S[3]],B.idx[S[4]],B.idx[S[5]]
+                local P,E0,T=EASE.m[S[3]]:getTranslation(),EASE.m[S[4]]:getTranslation(),EASE.m[S[5]]:getTranslation()
+                local la,lb,span=V3.len(E0-P),V3.len(T-E0),V3.len(T-P)
+                if la>1 and lb>1 and span>1 then
+                    local a=(T-P)/span
+                    local x=(la*la-lb*lb+span*span)/(2*span)
+                    local out=E0-P-a*x
+                    local h0=V3.len(out)
+                    local q=S.out
+                    local way=q and cf*q[1]+cl*q[2]+cu*q[3]
+                    if way then
+                        way=way-a*V3.dot(way,a)
+                        local n=V3.len(way)
+                        way=n>0.05 and way/n or nil
+                    end
+                    if h0>0.05 then
+                        out=out/h0
+                        local n=way and clamp(h0-0.3,0,1) or 1
+                        way=n>=1 and out or V3.norm(way+(out-way)*n)
+                    end
+                    if way then
+                        S.out=NONE+{V3.dot(way,cf),V3.dot(way,cl),V3.dot(way,cu)}
+                        local f,g,h=U:getForward(),F:getForward(),H:getForward()
+                        local hinge=V3.cross(a,way)
+                        hinge=V3.norm(hinge-f*V3.dot(hinge,f))
+                        local to=(ROLL.turn(h,ROLL.along(g,h,hinge),H:getUp())-S.rest+180)%360-180
+                        local all=S.all or to
+                        all=all+((to-all+180)%360-180)*math.min(1,dt*12)
+                        if all>210 then all=all-360 elseif all<-210 then all=all+360 end
+                        S.all=all
+                        local U1,F1=f:getAngleEx(hinge):rotateAroundAxis(f,all*0.4),g:getAngleEx(hinge):rotateAroundAxis(g,all*0.65)
+                        local k=S.k or 1
+                        if (S.off or 0)>14 then S.wait=0.25 end
+                        S.wait=math.max((S.wait or 0)-dt,0)
+                        if S.wait>0 then k=math.max(k-dt*12,0) else k=math.min(k+dt*4,1) end
+                        S.k=k
+                        if k<1 then
+                            U1,F1=mul(U,share(rel(U,U1),k)),mul(F,share(rel(F,F1),k))
+                        end
+                        S.u,S.f=k>0 and U1 or nil,F1
+                        local mu,mf,mh=OWNER:getManipulateBoneAngles(iu),OWNER:getManipulateBoneAngles(jf),OWNER:getManipulateBoneAngles(ih)
+                        local af,ah=mul(rel(U,F),inv(mf)),mul(rel(F,H),inv(mh))
+                        local nu,nf,nh=mul(mu,rel(U,U1)),mul(inv(af),rel(U1,F1)),mul(inv(ah),rel(F1,H))
+                        if sane(nu) and sane(nf) and sane(nh) then
+                            if not EASE.put[iu] then EASE.put[iu]=mu end
+                            if not EASE.put[jf] then EASE.put[jf]=mf end
+                            if not EASE.put[ih] then EASE.put[ih]=mh end
+                            OWNER:manipulateBoneAngles(iu,nu) OWNER:manipulateBoneAngles(jf,nf) OWNER:manipulateBoneAngles(ih,nh)
+                            done=true
+                        end
+                    end
+                end
+            end
+        end
+        if not done then return end
+        pcall(OWNER.setupBones,OWNER)
+        for s=1,2 do
+            local S=s==1 and ROLL.L or ROLL.R
+            local a,b=S.u and OWNER:getBoneMatrix(B.idx[S[3]]),S.u and OWNER:getBoneMatrix(B.idx[S[4]])
+            S.off=a and b and math.max(ROLL.apart(a:getAngles(),S.u),ROLL.apart(b:getAngles(),S.f)) or 0
+            S.u=nil
+        end
+    end
     function EASE.go()
         local t,model=timer.realtime(),OWNER:getModel()
         if OWNER:inVehicle() or B.foreign or not B.idx or not B.idx.Pelvis then EASE.from,EASE.t=nil,nil return end
@@ -9753,6 +9839,7 @@ do (function()
             end
         end
         EASE.from=new
+        ROLL.go(new,clamp(waited,0,0.1))
     end
     hook.add("think","weapons_body",function()
         if timer.realtime()-(B.viewAt or -9)<0.1 then return end
