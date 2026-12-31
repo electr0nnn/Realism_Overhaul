@@ -2982,16 +2982,17 @@ function inertia.busy()
     local ok,r=pcall(function() return (cpuTotalAverage or cpuAverage)()/cpuMax() end)
     r=ok and r==r and r or 0
     local full=RO_LOAD and RO_LOAD.full or r
-    r=math.max(r,full*0.6)
-    if full>0.65 then L.choked=true elseif full<0.5 then L.choked=nil end
-    local to=r>0.4 and 3 or r>0.25 and 2 or (r>0.14 or L.ft>1/30) and 1 or 0
+    r=math.max(r,(full-0.5)*0.9)
+    if full>0.82 then L.choked=true elseif full<0.7 then L.choked=nil end
+    local one=owner()==player() and 0.14 or 0.24
+    local to=r>0.4 and 3 or r>(one>0.2 and 0.32 or 0.25) and 2 or (r>one or L.ft>1/20) and 1 or 0
     if to>L.level then
         if L.level==0 then
             L.hold=now-L.trip<90 and math.min(L.hold*2,60) or 3
             L.trip=now
         end
         L.level,L.calm=to,now
-    elseif L.level>0 and (r>(L.level==3 and 0.33 or L.level==2 and 0.2 or 0.11) or L.level==1 and L.ft>1/38) then L.calm=now
+    elseif L.level>0 and (r>(L.level==3 and 0.33 or L.level==2 and one+0.04 or one-0.03) or L.level==1 and L.ft>1/24) then L.calm=now
     elseif now-L.calm>L.hold then L.level,L.calm=L.level-1,now end
     return L.level
 end
@@ -9972,7 +9973,7 @@ do (function()
             local now=timer.realtime()
             if B.viewAt==now or not OWNER:isAlive() then return end
             B.viewAt=now
-            if RO_BRAKE then B.coast() return end
+            if RO_REST then B.coast() return end
             if not B.rest and inertia.choked() and not PRONE.busy() then B.rest=timer.frametime() B.coast() return end
             local seen=inertia.third and not inertia.thirdScope
             if seen and B.stow and EASE.from then EASE.from=EASE.look() or EASE.from end

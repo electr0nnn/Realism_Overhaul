@@ -4,7 +4,7 @@
 --@include server.txt
 --@include client.txt
 
--- realism overhaul 1.0.6
+-- realism overhaul 1.0.7
 -- weapon handling, body poses, cameras, hud and sound for hl2 and m9k weapons
 -- place the chip, press e on it or type !hudhelp for the list of keys
 -- !weapons opens the settings, f6 does the same
@@ -109,7 +109,9 @@ do
         end}, {__index = real})
     -- load limit
     if CLIENT then
-        local ALL = 0.006
+        local ALL, FREE = 0.006, 0.02
+        local cap, over, freeAt = ALL, 0, -99
+        local jump, before = 0, nil
         local chips, listAt, at = {}, -9, -9
         RO_LOAD = {full = 0, all = 0}
         local function average(e) return e:getQuotaAverage() end
@@ -120,6 +122,8 @@ do
             local own = (cpuTotalAverage or cpuAverage)()
             if now - listAt > 2 then
                 listAt, chips = now, {}
+                local okc, set = pcall(convar.getFloat, "sf_timebuffer_cl_global")
+                cap = okc and type(set) == "number" and set > 0 and set or ALL
                 local okm, me = pcall(function() return chip():getOwner() end)
                 local ok, list = pcall(find.byClass, "starfall_processor")
                 for _, e in ipairs(ok and list or {}) do
@@ -137,10 +141,15 @@ do
                 end
             end
             all = math.max(all, own)
-            L.all = all / ALL
-            L.full = math.max(own / cpuMax(), own >= most * 0.8 and L.all or 0)
-            if L.full > 0.78 then RO_BRAKE = true elseif L.full < 0.6 then RO_BRAKE = false end
-            if L.full > 0.9 then RO_REST = true elseif L.full < 0.75 then RO_REST = false end
+            over = all > cap * 1.03 and over + 1 or 0
+            if over >= 10 then freeAt = now end
+            L.free = now - freeAt < 60
+            jump = math.max(jump * 0.997, before and own - before or 0)
+            before = own
+            L.all = (all + jump * 1.2) / (L.free and math.max(cap, FREE) or cap)
+            L.full = math.max(own / cpuMax(), math.min(L.all, most > 0 and own / (most * 0.92) or 9))
+            if L.full > 0.87 then RO_BRAKE = true elseif L.full < 0.78 then RO_BRAKE = false end
+            if L.full > 0.92 then RO_REST = true elseif L.full < 0.85 then RO_REST = false end
         end))
     end
 end
