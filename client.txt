@@ -7400,7 +7400,13 @@ do (function()
         pcall(OWNER.setAnimationProgress,OWNER,2)
         pcall(OWNER.resetAnimation,OWNER)
     end
+    function JUMP.unlead()
+        JUMP.led=nil
+        local R=HANDGUN.RL
+        if not (R and R.free) then pcall(OWNER.resetGesture,OWNER,6) pcall(OWNER.setupBones,OWNER) end
+    end
     local function jumpZero(pass)
+        if JUMP.led then JUMP.unlead() end
         if not JUMP.wrote then return end
         JUMP.wrote,inertia.bodyAir=nil,nil
         pcall(function()
@@ -7474,6 +7480,7 @@ do (function()
             if hip and STILL.play("jump","idle_all_01",carry~=nil and B.long,carry~=nil) then
                 JUMP.still,JUMP.from,JUMP.last,JUMP.look=true,from,{},EYES()[1]
                 JUMP.fromZ=hip:getTranslation()[3]-OWNER:getPos()[3]
+                if carry and (B.pistol or B.long and not B.slung) and pcall(OWNER.playGesture,OWNER,"fist_block",true,6,1) then JUMP.led=true pcall(OWNER.setupBones,OWNER) end
             else JUMP.noPlay=true end
         elseif JUMP.still then
             if over then STILL.play("jump") elseif not hold then STILL.stop("jump") JUMP.still,JUMP.last=nil,{} end
@@ -7521,7 +7528,7 @@ do (function()
             return c[2]
         end
         local soft=math.min(1,dt*18)
-        local lock=STILL.locked("L_Hand")
+        local lock=not JUMP.led and STILL.locked("L_Hand")
         if JUMP.lock and not lock and B.ease then B.ease.ask="L" end
         JUMP.lock=lock
         for n,e in pairs(JUMP.idx) do
@@ -7565,7 +7572,7 @@ do (function()
                     end
                 elseif JUMP.still and a<0.999 then goal=into.mul(e.goal,start,share(into.rel(e.tmp,start,goal),a)) end
             end
-            if STILL.locked(n) then JUMP.last[n]=nil
+            if lock and STILL.locked(n) then JUMP.last[n]=nil
             elseif not goal then
                 if JUMP.prev[n] then JUMP.prev[n],JUMP.last[n]=nil,nil OWNER:manipulateBoneAngles(b,ZERO) end
             elseif m and over then
