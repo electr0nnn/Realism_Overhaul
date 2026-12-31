@@ -4,7 +4,7 @@
 --@include server.txt
 --@include client.txt
 
--- realism overhaul 1.0.2
+-- realism overhaul 1.0.3
 -- weapon handling, body poses, cameras, hud and sound for hl2 and m9k weapons
 -- place the chip, press e on it or type !hudhelp for the list of keys
 -- !weapons opens the settings, f6 does the same

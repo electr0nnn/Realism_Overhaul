@@ -1094,11 +1094,12 @@ end
                 local p,ex,ey,ez=h[1],h[2]-ax,h[3]-ay,h[4]-az
                 local k=math.max(0,math.min(1,(ex*dx+ey*dy+ez*dz)/len2))
                 local rx,ry,rz=ex-dx*k,ey-dy*k,ez-dz*k
-                if rx*rx+ry*ry+rz*rz<202500 and p~=shooter and p~=ent and p:isValid() and p:isAlive() and not (lastSnap[p] and now-lastSnap[p]<0.05) then
+                if rx*rx+ry*ry+rz*rz<608400 and p~=shooter and p~=ent and p:isValid() and p:isAlive() and not (lastSnap[p] and now-lastSnap[p]<0.05) then
                     local eye=p:getShootPos()
                     local t=math.max(0,math.min(1,(eye-a):dot(d)/len2))
                     local c=a+d*t
-                    if (eye-c):getLength()<320 and t*math.sqrt(len2)>60 then
+                    local far=(eye-c):getLength()
+                    if far<320 and t*math.sqrt(len2)>60 or far<700 and t*math.sqrt(len2)>500 then
                         if net.getBytesLeft()<200 then return end
                         lastSnap[p]=now
                         if person==nil then person=shooter and shooter:isValid() and shooter:isPlayer() or false end
