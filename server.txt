@@ -706,6 +706,26 @@ end
         return string.lower(string.sub(text,first,last))
     end
     local function isWeaponsCommand(text) return command(text)=="!weapons" end
+    -- models are loaded by the game, not by the chip
+    do
+        local S,H="models/shells/shell_","models/holograms/"
+        local list={S.."9mm.mdl",S.."556.mdl",S.."762nato.mdl",S.."12gauge.mdl",S.."57.mdl",S.."338mag.mdl",
+            "models/hunter/blocks/cube025x025x025.mdl","models/items/combine_rifle_cartridge01.mdl","models/starfall/holograms/box.mdl",
+            H.."cube.mdl",H.."hq_cylinder.mdl",H.."hq_sphere.mdl",H.."hq_torus_thin.mdl"}
+        local i,h=0,nil
+        timer.create("weapons_models",0.15,0,function()
+            i=i+1
+            if i>#list then
+                timer.remove("weapons_models")
+                if h and h:isValid() then h:remove() end
+                return
+            end
+            if h and h:isValid() then pcall(h.setModel,h,list[i]) return end
+            if not hologram.canSpawn() then i=i-1 return end
+            local ok,new=pcall(hologram.create,chip():getPos(),Angle(),list[i],Vector(0.01,0.01,0.01))
+            if ok and new then h=new pcall(h.setNoDraw,h,true) end
+        end)
+    end
     local ownHud=true
     hook.add("playerspawn","weapons_relink",function(ply)
         if ply==owner() and ownHud then timer.simple(0.5,function() if ply:isValid() and ownHud then pcall(enableHud,ply,true) end end) end
