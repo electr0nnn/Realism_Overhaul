@@ -2997,7 +2997,7 @@ function inertia.busy()
 end
 function inertia.choked() inertia.busy() return inertia.loadState.choked end
 function inertia.blurs()
-    if inertia.busy()>=3 then return false end
+    inertia.busy()
     local L=inertia.loadState
     if L.ft>1/30 then L.noBlur=true elseif L.ft<1/38 then L.noBlur=nil end
     return not L.noBlur
@@ -6363,8 +6363,8 @@ do (function()
         local b=inertia.blast
         if not b then return 0 end
         local age=now-b.at
-        local m=G.blastBlur(now)*cfg.blastBlur
-        if m>0.02 and G.mat and not G.noShader and not G.noGhost and inertia.blurs() then G.defocus(w,h,m) end
+        local m=G.blastBlur(now)*cfg.blastBlur*(G.wBlur or 1)
+        if m>0.01 and not G.noGhost then G.defocus(w,h,m) end
         if age>3.8 then return 0 end
         local shut
         if age<0.05 then shut=age/0.05
@@ -6540,6 +6540,15 @@ do (function()
             if now-sp.at>0.9 then sp.level=math.max(0,sp.level-dt*0.28) end
             supp=sp.level*clamp(cfg.suppress or 1,0,2)
         end
+        G.supp=expTo(G.supp or 0,supp,supp>(G.supp or 0) and 16 or 6,dt)
+        if G.supp<0.002 then G.supp=0 end
+        supp=G.supp
+        -- nothing here goes on or off at once
+        G.wBlur=expTo(G.wBlur or 1,inertia.blurs() and 1 or 0,2.5,dt)
+        if (G.noShader or G.noGhost) and (G.fails or 0)<5 then
+            if not G.failAt then G.failAt=now
+            elseif now-G.failAt>2 then G.noShader,G.noGhost,G.failAt,G.fails=nil,nil,nil,(G.fails or 0)+1 end
+        end
         local bloody=bloodStep(dt)
         local lens=inertia.helmet and inertia.third and 1 or 0
         local R=inertia.breathe()
@@ -6547,17 +6556,20 @@ do (function()
         if lens==0 and grade<=0 and puff<0.01 and hurt<0.01 and hit<0.01 and supp<0.01 and not blasted and not bloody then return end
         local w,h=render.getResolution()
         if w<=0 or h<=0 then return end
-        local busy=inertia.busy()
         if blasted then hit=math.max(hit,inertia.blast.power*math.max(0,1-(now-inertia.blast.at)/3.2)) end
         local beat=R.beat*math.min(1,hurt+0.45*puff)
-        if busy<2 then shader(w,h,(1-0.10*grade)*(1-0.55*hurt)*(1-0.3*hit)*(1-0.3*math.min(1,supp))*(1-0.22*math.min(1,puff)),1+0.07*grade+0.10*hurt+0.07*supp+0.04*puff,-0.01*grade-0.03*hurt-0.05*hit-0.02*supp) end
+        do
+            local colour=(1-0.10*grade)*(1-0.55*hurt)*(1-0.3*hit)*(1-0.3*math.min(1,supp))*(1-0.22*math.min(1,puff))
+            shader(w,h,colour,1+0.07*grade+0.10*hurt+0.07*supp+0.04*puff,-0.01*grade-0.03*hurt-0.05*hit-0.02*supp)
+        end
         local dark=math.min(255,255*(0.34*lens+0.20*grade+0.50*hurt+0.07*beat+0.25*hit+0.17*puff+0.6*supp))
         local red=math.floor(26*hurt)
         local band=0.20+0.06*lens+0.10*hurt+0.04*beat+0.05*puff+0.14*math.min(1,supp)
         vignette(w,h,band,red,dark)
         local press=cfg.suppressBlur==1 and clamp((supp-0.08)/0.92,0,1) or 0
         local soft=math.max(press,0.6*math.min(1,puff),0.7*hurt*math.min(1,cfg.strain))
-        if soft>0.03 and inertia.blurs() and G.mat and not G.noShader and not G.noGhost then soften(w,h,soft,press) end
+        soft,press=soft*G.wBlur,press*G.wBlur
+        if soft>0.01 and not G.noGhost then soften(w,h,soft,press) end
         if bloody and not G.noBlood then
             if not pcall(bloodDraw,w,h,now) then G.noBlood=true end
         end
