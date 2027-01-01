@@ -1,0 +1,10 @@
+--@name Realism Overhaul
+--@author electr0n
+--@shared
+--@include https://raw.githubusercontent.com/electr0nnn/Realism_Overhaul/master/latest.txt as ro_latest.txt
+
+-- realism overhaul, always the newest version
+-- this one file is enough: each time it is placed it loads the latest release from github
+-- no internet: use the three files of the release instead
+
+require("ro_latest.txt")

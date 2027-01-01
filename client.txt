@@ -103,16 +103,235 @@ return {P = P, gdefaults = gdefaults, defaults = defaults, sprintPresets = sprin
 end
 RO_PART.conf=RO_PART.config()
 
+-- keys and files
+function RO_PART.keys()
+
+-- files that must not be lost
+RO_STORE={refused={}}
+do
+    local S,HEAD,TAIL=RO_STORE,"# realism overhaul 2","# end"
+    local function get(name)
+        local ok,data=pcall(file.read,name)
+        if not ok then return nil,true end
+        if type(data)=="string" and data~="" then return data end
+    end
+    local function second(name) return string.sub(name,1,-5).."_backup.txt" end
+    local function torn(data) return string.sub(data,1,#HEAD)==HEAD and string.sub(data,-#TAIL)~=TAIL end
+    function S.read(name)
+        local data,refused=get(name)
+        S.refused[name]=refused or nil
+        if data and not torn(data) then return data end
+        local other=get(second(name))
+        if other and not torn(other) then return other end
+        return data
+    end
+    function S.write(name,text)
+        if S.refused[name] then
+            local there=S.read(name)
+            if S.refused[name] then return false end
+            if there then pcall(file.write,string.sub(name,1,-5).."_before.txt",there) end
+        end
+        text=HEAD.."\n"..text.."\n"..TAIL
+        pcall(file.write,second(name),text)
+        return (pcall(file.write,name,text))
+    end
+end
+RO_KEYS={list={},bind={},own={},unknown={}}
+do
+    local K=RO_KEYS
+    local FILE="realism_overhaul_keys.txt"
+    local MODS={shift={79,80},ctrl={83,84},alt={81,82}}
+    local MODOF={[79]="shift",[80]="shift",[81]="alt",[82]="alt",[83]="ctrl",[84]="ctrl"}
+    K.modOf=MODOF
+    local NAMES={[79]="SHIFT",[80]="RIGHT SHIFT",[81]="ALT",[82]="RIGHT ALT",[83]="CTRL",[84]="RIGHT CTRL",[108]="RIGHT MOUSE",[109]="MIDDLE MOUSE"}
+    local by,more={},{}
+    local function raw(k)
+        local ok,v=pcall(k>106 and input.isMouseDown or input.isKeyDown,k)
+        return ok and v or false
+    end
+    local function modDown(m) local t=MODS[m] return raw(t[1]) or raw(t[2]) end
+    K.raw,K.modDown=raw,modDown
+    function K.game(what,default)
+        local ok,k=pcall(input.lookupBinding,what)
+        return ok and type(k)=="number" and k or default
+    end
+    local function sort()
+        K.turn=(K.turn or 0)+1
+        for _,d in ipairs(K.list) do K.bind[d.id]=K.own[d.id] or d.def end
+        for _,d in ipairs(K.list) do
+            local b,l=K.bind[d.id],nil
+            if b[1] and not b[2] then
+                for _,o in ipairs(K.list) do
+                    local c=K.bind[o.id]
+                    if c[1]==b[1] and c[2] then l=l or {} l[#l+1]=c[2] end
+                end
+            end
+            more[d.id]=l
+        end
+    end
+    function K.look()
+        if K.seen==K.turn then return end
+        K.seen,K.clashes=K.turn,{}
+        for _,d in ipairs(K.list) do K.clashes[d.id]=K.clash(d.id) end
+    end
+    function K.defName(id)
+        local d=by[id].def
+        return not d[1] and "none" or (d[2] and string.upper(d[2]).."+" or "")..K.keyName(d[1])
+    end
+    function K.add(id,group,name,key,opt)
+        opt=opt or {}
+        local d={id=id,group=group,name=name,mod=opt.mod,game=opt.game,bare=opt.bare}
+        d.def={opt.game and K.game(opt.game,key) or key or false,opt.mod}
+        K.list[#K.list+1]=d by[id]=d
+        if K.unknown[id] then K.own[id]=K.read(K.unknown[id]) K.unknown[id]=nil end
+        sort()
+    end
+    function K.same(a,b) a,b=K.bind[a],K.bind[b] return a[1]==b[1] and a[2]==b[2] end
+    local function quiet()
+        if K.wait then return true end
+        if K.still then if raw(K.still) then return true end K.still=nil end
+        return false
+    end
+    function K.beaten(id)
+        local l=more[id]
+        if l then for i=1,#l do if modDown(l[i]) then return true end end end
+        return false
+    end
+    function K.down(id,loose)
+        local b=K.bind[id]
+        if not b or not b[1] or quiet() or not raw(b[1]) then return false end
+        if b[2] then return modDown(b[2]) end
+        if not loose and K.beaten(id) then return false end
+        return not (by[id].bare and modDown("shift") and MODOF[b[1]]~="shift")
+    end
+    function K.hit(id,k)
+        local b=K.bind[id]
+        return b~=nil and b[1]==k and K.down(id)
+    end
+    function K.keyName(k)
+        if not k then return "none" end
+        if NAMES[k] then return NAMES[k] end
+        local ok,n=pcall(input.getKeyName,k)
+        return ok and type(n)=="string" and n~="" and string.upper(n) or "KEY "..k
+    end
+    function K.name(id)
+        local b=K.bind[id]
+        if not b or not b[1] then return "none" end
+        return (b[2] and string.upper(b[2]).."+" or "")..K.keyName(b[1])
+    end
+    function K.read(text)
+        local w=string.explode(" ",text)
+        local mod=MODS[w[1]] and w[1] or nil
+        local k=tonumber(w[mod and 2 or 1] or "")
+        if k==0 then return {false} end
+        if not k or k~=math.floor(k) or k<1 or k>111 or k==107 then return nil end
+        return {k,mod}
+    end
+    function K.save()
+        local lines={}
+        for id,b in pairs(K.own) do lines[#lines+1]=id.."="..(b[2] and b[2].." " or "")..(b[1] or 0).." "..K.keyName(b[1]) end
+        for id,t in pairs(K.unknown) do lines[#lines+1]=id.."="..t end
+        table.sort(lines)
+        K.saved=RO_STORE.write(FILE,table.concat(lines,"\n"))
+        return K.saved
+    end
+    function K.load()
+        K.own,K.unknown={},{}
+        for i,line in ipairs(string.explode("\n",RO_STORE.read(FILE) or "")) do
+            local at=i<200 and string.find(line,"=",1,true)
+            if at and at>1 and at<32 and string.sub(line,1,1)~="#" then
+                local id,text=string.sub(line,1,at-1),string.trim(string.sub(line,at+1,at+60))
+                if by[id] then K.own[id]=K.read(text) else K.unknown[id]=text end
+            end
+        end
+        sort()
+    end
+    function K.set(id,key,mod)
+        local d=by[id]
+        local now={key or false,mod}
+        K.own[id]=not (now[1]==d.def[1] and now[2]==d.def[2]) and now or nil
+        sort()
+        if K.changed then K.changed(id) end
+        return K.save()
+    end
+    function K.reset(id)
+        if id then K.own[id]=nil else K.own={} end
+        sort()
+        if K.changed then K.changed(id) end
+        return K.save()
+    end
+    local GAME={{"+forward","walking"},{"+back","walking"},{"+moveleft","walking"},{"+moveright","walking"},{"+jump","jumping"},{"+duck","crouching"},{"+speed","sprinting"},
+        {"+walk","walking slowly"},{"+use","using things"},{"+reload","reloading"},{"+attack","shooting"},{"+attack2","the second trigger"},{"messagemode","the chat"},
+        {"messagemode2","the team chat"},{"+voicerecord","the microphone"},{"+menu","the spawn menu"},{"+menu_context","the context menu"},{"+showscores","the scoreboard"},
+        {"impulse 100","the flashlight"},{"noclip","noclip"},{"+zoom","the suit zoom"},{"undo","undo"},{"gmod_undo","undo"},{"lastinv","the last weapon"},{"slot1","weapon slot 1"},
+        {"slot2","weapon slot 2"},{"slot3","weapon slot 3"},{"slot4","weapon slot 4"},{"slot5","weapon slot 5"},{"slot6","weapon slot 6"}}
+    function K.clash(id)
+        local b,d=K.bind[id],by[id]
+        if not b[1] then return end
+        for _,o in ipairs(K.list) do
+            if o.id~=id and K.same(o.id,id) and not (o.pair==id or d.pair==o.id) and not (o.id=="nvbat" or id=="nvbat") then return "also: "..o.name end
+        end
+        if not K.own[id] or b[2] then return end
+        for _,g in ipairs(GAME) do
+            if g[1]~=d.game and K.game(g[1])==b[1] then return "the game uses it for "..g[2] end
+        end
+    end
+    -- choosing one
+    function K.choose(id) K.wait,K.held={id=id,at=timer.realtime()},nil end
+    local function take(key,mod)
+        local id=K.wait.id
+        K.wait,K.held,K.still=nil,nil,key
+        K.said=K.set(id,key,mod) and "Saved" or "Kept until the chip goes: this chip may not write files here"
+    end
+    hook.add("inputPressed","ro_keys_choose",function(k)
+        if not K.wait or timer.realtime()-K.wait.at<0.1 then return end
+        if k==70 then K.wait,K.held=nil,nil K.said="Nothing changed" return end
+        if k==66 or k==73 then take(false) K.still=k return end
+        if k==107 then return end
+        if k>111 then K.said="Not that one: the wheel and gamepads cannot be used" return end
+        local m=MODOF[k]
+        if m then
+            if K.held and MODOF[K.held]~=m then take(k,MODOF[K.held]) else K.held=k end
+            return
+        end
+        take(k,K.held and raw(K.held) and MODOF[K.held] or nil)
+    end)
+    hook.add("inputReleased","ro_keys_choose",function(k)
+        if K.wait and K.held==k then take(k) end
+    end)
+    hook.add("inputbindpressed","ro_keys_choose",function() if K.wait or K.still and raw(K.still) then return true end end)
+    K.add("aim","AIM","Aim (click)",81)
+    K.add("look","AIM","Look round (hold)",81) by.look.pair="aim"
+    K.add("point","AIM","Point shooting",109)
+    K.add("rest","AIM","Rest the weapon",13,{game="+menu_context"})
+    K.add("lowready","CARRY","Low ready",110)
+    K.add("lowready2","CARRY","Low ready, second key",28,{mod="alt"})
+    K.add("lowleft","CARRY","Low left",111)
+    K.add("lowcarry","CARRY","Low carry")
+    K.add("sling","CARRY","Sling")
+    K.add("carry","CARRY","Carry wheel (hold)",12)
+    K.add("wheel","CARRY","Weapon wheel (hold)",17,{bare=true})
+    K.add("jog","MOVE","Jog (twice: sprint)",79,{game="+speed"})
+    K.add("prone","MOVE","Lie down",81,{mod="ctrl"})
+    K.add("roll","MOVE","Combat roll")
+    K.add("third","VIEW","Third person",9)
+    K.add("helmet","VIEW","Helmet cam",10)
+    K.add("shoulder","VIEW","Camera shoulder")
+    K.add("nvg","NIGHT VISION","Goggles",24,{mod="shift"})
+    K.add("nvgain","NIGHT VISION","Gain",23)
+    K.add("nvbat","NIGHT VISION","Change battery",28)
+    K.add("menu","CHIP","These settings",97)
+    K.load()
+end
+end
+
 -- night vision
 function RO_PART.nvg()
 RO_NVG = RO_NVG or {}
 
 -- settings
 local CONFIG = {
-    TOGGLE_KEY           = KEY and KEY.N or 24,
-    GAIN_KEY             = KEY and KEY.M or 23,
     RECHARGE_WEAPON      = "weapon_armorkit",
-    RECHARGE_KEY         = KEY and KEY.R or 28,
     BATTERY_DURATION_SEC = 9000,
     BATTERY_SWAP_TIME    = 1.0,
     GOGGLE_STYLE         = "BLACK",
@@ -616,7 +835,7 @@ local function setNVGState(newState)
     if newState == CL.nvgOn then return end
     if newState and CL.battery <= 0.1 then
         playOneShot(lp, "weapons/pistol/pistol_empty.wav", 95, 0.45)
-        showToast("NVG BATTERY DEPLETED - EQUIP ARMORKIT + [R]", Color(255, 85, 70, 255), 3.0)
+        showToast("NVG BATTERY DEPLETED - EQUIP ARMORKIT + [" .. RO_KEYS.name("nvbat") .. "]", Color(255, 85, 70, 255), 3.0)
         return
     end
     CL.nvgOn = newState
@@ -666,16 +885,15 @@ hook.add("inputPressed", "gpnvg_keys", function(btn)
     if not isValid(lp) or not lp:isAlive() then return end
     if lp.isTyping and lp:isTyping() then return end
     local now = timer.curtime()
-    local roShift = input.isKeyDown(KEY.LSHIFT or 79) or input.isKeyDown(KEY.RSHIFT or 80)
     local roOk = CL.nvgOn or not RO_NVG.allowed or RO_NVG.allowed()
-    if btn == CONFIG.TOGGLE_KEY and roShift and roOk and (now - CL.lastKeyN) > 0.25 then
+    if RO_KEYS.hit("nvg", btn) and roOk and (now - CL.lastKeyN) > 0.25 then
         CL.lastKeyN = now
         setNVGState(not CL.nvgOn)
-    elseif btn == CONFIG.GAIN_KEY and CL.nvgOn and not lp:inVehicle() and (now - CL.lastKeyM) > 0.18 then
+    elseif RO_KEYS.hit("nvgain", btn) and CL.nvgOn and not lp:inVehicle() and (now - CL.lastKeyM) > 0.18 then
         CL.lastKeyM = now
         CL.gainIdx  = (CL.gainIdx % #GAIN_LEVELS) + 1
         playOneShot(lp, "buttons/blip1.wav", 130 + CL.gainIdx * 18, 0.28)
-    elseif btn == CONFIG.RECHARGE_KEY and (now - CL.lastKeyR) > 0.3 then
+    elseif RO_KEYS.hit("nvbat", btn) and (now - CL.lastKeyR) > 0.3 then
         local wep = lp:getActiveWeapon()
         if isValid(wep) and wep:getClass() == CONFIG.RECHARGE_WEAPON then
             CL.lastKeyR = now
@@ -843,7 +1061,7 @@ hook.add("think", "gpnvg_owner_think", function()
         if CL.battery <= 0 then
             CL.battery = 0
             playOneShot(lp, "buttons/button10.wav", 88, 0.45)
-            showToast("NVG BATTERY DEPLETED - EQUIP ARMORKIT + [R]", Color(255, 85, 70, 255), 3.2)
+            showToast("NVG BATTERY DEPLETED - EQUIP ARMORKIT + [" .. RO_KEYS.name("nvbat") .. "]", Color(255, 85, 70, 255), 3.2)
             setNVGState(false)
         end
     end
@@ -1658,9 +1876,9 @@ hook.add("drawhud", "gpnvg_tactical_hud", function()
     if CL.swappingBat or now < CL.toastUntil then
         drawBatteryOverlay(sw, sh, scale, now)
     end
-    local ctrlHint = "[SHIFT+N] NVG OFF   |   [M] GAIN: " .. gain.name
+    local ctrlHint = "[" .. RO_KEYS.name("nvg") .. "] NVG OFF   |   [" .. RO_KEYS.name("nvgain") .. "] GAIN: " .. gain.name
     if CL.holdingArmorKit and batPct < 100 then
-        ctrlHint = ctrlHint .. "   |   [R] REPLACE BATTERY"
+        ctrlHint = ctrlHint .. "   |   [" .. RO_KEYS.name("nvbat") .. "] REPLACE BATTERY"
     else
         ctrlHint = ctrlHint .. "   |   WP-GEN3+"
     end
@@ -1708,7 +1926,7 @@ if ply == owner() then
     end)
     if T.on then timer.simple(1, tell) end
     RO_TRACERS_ON = T.on
-    hook.add("playerchat", "ro_tracers", function(who, said)
+    RO_SAID.add("ro_tracers",function(who, said)
         if who ~= ply or type(said) ~= "string" then return end
         local text = string.lower(string.trim(string.sub(said, 1, 60)))
         if string.sub(text, 1, 8) ~= "!tracers" and text ~= "!tracer" then return end
@@ -2057,6 +2275,94 @@ else
 end
 end
 
+-- updates
+function RO_PART.update()
+if player()~=owner() then return end
+local BASE="https://raw.githubusercontent.com/electr0nnn/Realism_Overhaul/"
+local U={}
+RO_UPDATE=U
+local function say(text) pcall(print,"Realism Overhaul: "..text) end
+local function parts(v)
+    local a,b,c=string.match(string.sub(v or "",1,16),"^(%d+)%.(%d+)%.(%d+)$")
+    return a and {tonumber(a),tonumber(b),tonumber(c)}
+end
+local function newer(a,b)
+    a,b=parts(a),parts(b)
+    if not a or not b then return false end
+    for i=1,3 do if a[i]~=b[i] then return a[i]>b[i] end end
+    return false
+end
+local function fetch(path,done)
+    local ok=pcall(http.get,BASE..path,function(body,len,headers,code)
+        if code~=200 or type(body)~="string" then done(nil,"the page says "..tostring(code)) else done(body) end
+    end,function(why) done(nil,tostring(why)) end)
+    if not ok then done(nil,"this chip may not use the web here") end
+end
+local told
+function U.check(asked)
+    fetch("master/version.txt",function(body,why)
+        local l=string.explode("\n",string.sub(string.gsub(body or "","\r",""),1,600))
+        local v,a,b,c=l[1],string.match(string.sub(l[2] or "",1,40),"^(%d+) (%d+) (%d+)$")
+        if not parts(v) or not a then
+            if asked then say("could not look for an update ("..(why or "the file is not what was expected")..")") end
+            return
+        end
+        if not newer(v,RO_VERSION) then
+            U.new=nil
+            if asked then say("version "..RO_VERSION.." is the newest") end
+            return
+        end
+        U.new,U.sizes=v,{tonumber(a),tonumber(b),tonumber(c)}
+        if asked then U.apply() return end
+        if told==v then return end
+        told=v
+        say("version "..v.." is out, this is "..RO_VERSION..". Type !roupdate or use the button in the settings ("..RO_KEYS.name("menu")..")")
+        if l[3] and l[3]~="" then say(string.sub(l[3],1,200)) end
+    end)
+end
+local function failed(why) U.busy=nil say("not updated, "..why..". This version goes on.") end
+function U.apply()
+    if not U.new or U.busy then return end
+    local v,got=U.new,{}
+    U.busy=true
+    timer.create("ro_update_wait",90,1,function() if U.busy then failed("it took too long") end end)
+    say("fetching version "..v)
+    local names={"main.txt","server.txt","client.txt"}
+    local function nextOne(i)
+        if not names[i] then
+            if RO_SAVE_NOW then pcall(RO_SAVE_NOW) end
+            local ok=pcall(function()
+                net.start("ro_update")
+                net.writeString(v)
+                for k=1,3 do net.writeUInt(#got[k],24) end
+                net.writeStream(table.concat(got))
+                net.send()
+            end)
+            if not ok then pcall(net.abort) failed("the server takes nothing more just now, try again in a minute") end
+            return
+        end
+        fetch("v"..v.."/"..names[i],function(body,why)
+            if not U.busy then return end
+            if not body then return failed(names[i]..": "..why) end
+            if #body~=U.sizes[i] or string.sub(body,1,8)~="--".."@name " then return failed(names[i].." is not whole") end
+            got[i]=body
+            nextOne(i+1)
+        end)
+    end
+    nextOne(1)
+end
+net.receive("ro_update",function()
+    local ok,why=net.readBool(),net.readString()
+    if not ok then failed(why) end
+end)
+RO_SAID.add("ro_update",function(who,said)
+    if who~=player() or type(said)~="string" or string.lower(string.trim(string.sub(said,1,12)))~="!roupdate" then return end
+    if U.busy then say("already at it") else U.check(true) end
+end)
+timer.simple(15,function() U.check() end)
+timer.create("ro_update_look",1800,0,function() if not U.new then U.check() end end)
+end
+
 -- barrel smoke
 function RO_PART.smoke()
 local OWNER, ME = owner(), player()
@@ -2194,6 +2500,16 @@ return {id = "26fcee84", slot = 0.5, kinds = {snap = {0, 8}, pop = {8, 5}, zip =
 end
 
 -- client
+
+-- chat commands
+RO_SAID = {list = {}}
+function RO_SAID.add(name, fn) RO_SAID.list[name] = fn hook.add("playerchat", name, fn) end
+if CLIENT then
+    net.receive("weapons_said", function()
+        local text = net.readString()
+        for _, fn in pairs(RO_SAID.list) do fn(player(), text) end
+    end)
+end
 local EMPTY={}
 local ply = player()
 local isOwner = ply == owner()
@@ -2252,7 +2568,7 @@ do
         end)
     end
 end
-hook.add("playerchat","weapons_body_fix",function(who,said)
+RO_SAID.add("weapons_body_fix",function(who,said)
     if who~=owner() or type(said)~="string" or #said>12 or string.lower(string.trim(said))~="!fixbody" then return end
     if RO_BODYFIX.release then pcall(RO_BODYFIX.release) end
     if RO_BODYFIX.keys then pcall(RO_BODYFIX.keys) end
@@ -2270,14 +2586,18 @@ do
         if ok then taken[id]=on and (timer.curtime()+3) or nil end
     end)
     local hudSeen
-    hudAvailable=function()
-        if next(taken)~=nil then
-            local now=timer.curtime()
-            for id,t in pairs(taken) do
-                if t>now then return false end
-                taken[id]=nil
-            end
+    local function elsewhere()
+        if next(taken)==nil then return false end
+        local now=timer.curtime()
+        for id,t in pairs(taken) do
+            if t>now then return true end
+            taken[id]=nil
         end
+        return false
+    end
+    RO_PART.elsewhere=elsewhere
+    hudAvailable=function()
+        if elsewhere() then return false end
         if render.isHUDActive() then hudSeen=timer.realtime() return true end
         return isOwner and (not hudSeen or timer.realtime()-hudSeen<2)
     end
@@ -2289,6 +2609,7 @@ end
 
 -- weapon profiles
 local config = (function()
+RO_PART.keys()
 local P = RO_PART.conf.P
 local defaults = RO_PART.conf.defaults
 local generic = P{enabled=0, hip=0, weight=1, recoil=0.7, mirror=2}
@@ -2378,12 +2699,12 @@ local feelFields = {
     {"magDrop","Dropped magazines",0,2,1,"On a reload the old magazine falls from the gun, bounces and lies there a while. 0 = off, 1 = only an empty one (a part-used magazine is kept), 2 = every reload"},
     {"magReal","Real magazine models",0,1,1,"The dropped magazine is the weapon's own, cut out of its first-person model (most M9K guns and the pistol). 0 = plain dark blocks for everything"},
     {"shells","Shell ejection",0,1,1,"Every shot throws its empty case from the ejection port: sized for the calibre, bouncing with a tink and lying there a while. Pump, lever and bolt guns throw theirs when the action is worked"},
-    {"wheel","Weapon wheel (hold G)",0,1,1,"Hold G: your weapons by section (melee, pistols, SMGs, rifles, shotguns, snipers, LMGs, launchers, thrown, medical, tools) round the screen; point at a section and its weapons fan out, let go on one to take it. A quick tap swaps to the last weapon. Not with SHIFT held, while typing or with a menu up"},
+    {"wheel","Weapon wheel",0,1,1,"Hold its key (KEYS page): your weapons by section (melee, pistols, SMGs, rifles, shotguns, snipers, LMGs, launchers, thrown, medical, tools) round the screen; point at a section and its weapons fan out, let go on one to take it. A quick tap swaps to the last weapon. Not with SHIFT held, while typing or with a menu up"},
     {"bloodScreen","Bloody screen",0,1,1,"At low health the edges run red with your heartbeat and blood spatters and drips round the view; a red flash when hit, a red fade on death"},
     {"bloodStart","Bloody screen from health",5,60,1,"The health at or under which the bloody screen begins"},
-    {"nightVision","Night vision (SHIFT + N)",0,1,1,"SHIFT + N puts the GPNVG-18 night vision goggles on and off (chip owner). M changes the gain; R with the armour kit out changes the battery. 0 = the key does nothing"},
+    {"nightVision","Night vision",0,1,1,"The GPNVG-18 night vision goggles (their keys are on the KEYS page). 0 = the keys do nothing"},
     {"breathSound","Breathing sound",0,2,0.05,"You hear yourself breathe when out of breath or badly hurt, in time with the sway. 0 = off"},
-    {"gait","Walk / jog / sprint on SHIFT",0,1,1,"You walk by default; hold SHIFT to jog (the weapon stays up and fires); tap SHIFT and hold it again to sprint. 0 = the game's own speeds"},
+    {"gait","Walk / jog / sprint",0,1,1,"You walk by default; hold the jog key to jog (the weapon stays up and fires); tap it and hold it again to sprint. 0 = the game's own speeds"},
     {"nvShowUp","Goggles shown when up",0,1,1,"0 = the night vision goggles are only seen on your head while they are down and on; 1 = they stay on your head flipped up when off (what other players see follows this too)"},
     {"stockDamage","Game's red damage flash",0,1,1,"The game's own damage indicator: red wedges at the screen edges when hit. On very wide screens they cover the whole picture, so it is off; 1 = leave it on"},
     {"proneCam","Prone camera height (third person)",-10,60,1,"How high the third-person camera sits while you lie prone: lower looks along the ground, higher looks down on you"},
@@ -2449,7 +2770,7 @@ local feelFields = {
 }
 local systemFields = {
     {"enabled","Master enable",0,1,1,"Turn the whole chip off without removing it"},
-    {"aimToggle","ALT toggles aim",0,1,1,"ON = tap Left Alt; OFF = hold"},
+    {"aimToggle","Aim key toggles",0,1,1,"ON = tap the aim key; OFF = hold (only when looking round has a key of its own)"},
     {"adsInTime","Aim-in time (s)",0.02,0.6,0.01,"Time to settle into the sight"},
     {"adsOutTime","Aim-out time (s)",0.02,0.6,0.01,"Time to return to the hip"},
     {"nativeZoom","Respect native scopes",0,1,1,"Step aside for built-in scopes (crossbow etc.)"},
@@ -2828,10 +3149,7 @@ local function eachSetting(data,fn)
         end
     end
 end
-local function readFile(name)
-    local ok,data = pcall(file.read,name)
-    if ok and type(data)=="string" and data~="" then return data end
-end
+local function readFile(name) return RO_STORE.read(name) end
 local function loadSettings(startup)
     if not isOwner then return end
     local data = readFile(path)
@@ -2842,10 +3160,12 @@ local function loadSettings(startup)
     profiles,cfg,autoProfiles = {},copy(gdefaults),{}
     for k,v in pairs(defaults) do profiles[k] = copy(v) end
     local count = 0
+    globalFields.foreign = {}
     eachSetting(data,function(scope,key,value)
         local applied = false
         if scope == "global" then
             applied = applyGlobal(key,value)
+            if not applied and cfg[key]==nil and #globalFields.foreign<200 then table.insert(globalFields.foreign,string.format("global.%s=%.4f",key,value)) end
         elseif validClass(scope) then
             profiles[scope] = profiles[scope] or template(scope,nil)
             if not (globalFields.tuned[scope] and globalFields.sightKeys[key]) then
@@ -2872,6 +3192,7 @@ local function serializeOverrides(includeGlobals)
         for _,k in ipairs(sortedKeys(cfg)) do
             if cfg[k]~=gdefaults[k] and k~="hudShare" then lines[#lines+1] = string.format("global.%s=%.4f",k,cfg[k]) end
         end
+        for _,l in ipairs(globalFields.foreign or {}) do lines[#lines+1] = l end
     end
     for _,scope in ipairs(sortedKeys(profiles)) do
         local t = profiles[scope]
@@ -2888,16 +3209,18 @@ local function serializeOverrides(includeGlobals)
 end
 local function saveSettings()
     if not isOwner then return end
-    local ok = pcall(file.write,path,serializeOverrides(true))
-    status = ok and "Saved locally" or "SAVE FAILED | grant file.write permission"
+    local ok = RO_STORE.write(path,serializeOverrides(true))
+    status = ok and "Saved locally" or "SAVE FAILED | allow this chip to read and write files"
     if ok then
         dirty = false
         if syncUpload then syncUpload() end
     end
 end
+function RO_SAVE_NOW() if isOwner and dirty and cfg.autosave==1 then saveSettings() end end
+hook.add("removed","weapons_save_last",function() pcall(RO_SAVE_NOW) end)
 if isOwner then loadSettings(true) end
 local menu, preview, tab, selected, row = false, false, 2, 1, 1
-local scroll, followRow, weaponPage, wheelDelta = {0,0,0,0,0}, true, 0, 0
+local scroll, followRow, weaponPage, wheelDelta = {0,0,0,0,0,0}, true, 0, 0
 local active, activeClass, activeProfile, activeM9k, activeFirearm = nil, nil, nil, nil, false
 local blend, blendVel = 0, 0
 local reticleTime
@@ -3208,7 +3531,7 @@ do
     end
 end
 local function blocked()
-    return not ply:isValid() or input.isGameUIVisible() or ply:isTyping()
+    return not ply:isValid() or input.isGameUIVisible() or ply:isTyping() or RO_PART.elsewhere~=nil and RO_PART.elsewhere()
 end
 local function validWeapon(w)
     return w and w:isValid() and w or nil
@@ -3217,11 +3540,18 @@ local KEY = KEY or {}
 local IN_KEY = IN_KEY or {}
 local MOUSE = MOUSE or {}
 local keys = RO_PART.conf.keys
-local tracked = {keys.toggle,keys.up,keys.down,keys.left,keys.right,keys.enter,keys.pgup,keys.pgdn,keys.r}
+local tracked = {keys.up,keys.down,keys.left,keys.right,keys.enter,keys.pgup,keys.pgdn}
+local RK = RO_KEYS
+RK.gameSpeed,RK.gameWalk,RK.gameReload=RK.game("+speed",keys.shift),RK.game("+walk",keys.alt),RK.game("+reload",keys.r)
 local was, edge = {}, {}
 local function pollKeys()
     for _,k in ipairs(tracked) do
         local d=key(k)
+        edge[k]=d and not was[k]
+        was[k]=d
+    end
+    for _,k in ipairs({"menu","lowready","lowready2","lowleft","point"}) do
+        local d=RK.down(k)
         edge[k]=d and not was[k]
         was[k]=d
     end
@@ -3231,12 +3561,13 @@ local function saveIfNeeded()
     if dirty and cfg.autosave==1 then saveSettings() end
 end
 local function setMenu(on)
-    if not isOwner then return end
     menu=on
+    RK.wait=nil
     if on then
         aimLatched=false
         if tab==5 or not globalFields.dev then tab=math.max(tab%5,2) end
         for i,k in ipairs(order) do if k==activeClass then selected=i break end end
+        if not isOwner then tab=6 end
         followRow=true
         local ok = pcall(input.enableCursor,true)
         if not ok then status="Cursor permission denied | use arrow keys" end
@@ -3348,23 +3679,24 @@ if isOwner then
         inertia.helm=nil
         if inertia.scoping then inertia.third,inertia.thirdScope=false,on or nil
         else inertia.third,inertia.thirdScope=on,nil end
-        status=on and "Helmet cam ON (9 or !helmetcam to leave)" or "Helmet cam OFF"
+        status=on and "Helmet cam ON ("..RK.name("helmet").." or !helmetcam to leave)" or "Helmet cam OFF"
         inertia.notice={text=on and "HELMET CAM" or "HELMET CAM OFF",at=timer.realtime()}
     end
     local function thirdView()
         if inertia.helmet then inertia.helmet=nil
         elseif inertia.thirdScope then inertia.thirdScope=nil
         else inertia.third=not inertia.third end
-        status=inertia.third and "Third person ON (8 or !thirdperson to leave)" or "Third person OFF"
+        status=inertia.third and "Third person ON ("..RK.name("third").." or !thirdperson to leave)" or "Third person OFF"
         inertia.notice={text=inertia.third and "THIRD PERSON" or "THIRD PERSON OFF",at=timer.realtime()}
     end
     net.receive("weapons_helmet",helmetView)
     net.receive("weapons_third_v7",thirdView)
     hook.add("inputPressed","weapons_views",function(k)
-        if (k~=KEY.KEY8 and k~=KEY.KEY9) or menu then return end
+        local third=RK.hit("third",k)
+        if not (third or RK.hit("helmet",k)) or menu then return end
         local okC,cursor=pcall(input.getCursorVisible)
         if (okC and cursor) or ply:isTyping() or not ply:isAlive() or ply:inVehicle() then return end
-        if k==KEY.KEY8 then thirdView() else helmetView() end
+        if third then thirdView() else helmetView() end
     end)
     pcall(enableHud,ply,true)
     hook.add("inputPressed","weapons_wheel",function(k)
@@ -3407,7 +3739,7 @@ local function nudge(dir)
     local mult=key(keys.shift) and 10 or (key(keys.ctrl) and 0.2 or 1)
     change(d,t,t[d[1]]+dir*d[5]*mult)
 end
-local function selectTab(n) tab=clamp(n,globalFields.dev and 1 or 2,5) row=1 followRow=true end
+local function selectTab(n) tab=clamp(n,globalFields.dev and 1 or 2,6) row=1 followRow=true end
 local confirmKey,confirmUntil
 local function confirm(id,label,fn)
     local now=timer.realtime()
@@ -3540,7 +3872,7 @@ local function menuInput(canInput)
     if not canInput then return end
     if pressed(keys.pgup) then selectTab(tab-1) end
     if pressed(keys.pgdn) then selectTab(tab+1) end
-    if tab==5 and not globalFields.dev then return end
+    if tab==6 or tab==5 and not globalFields.dev then return end
     local rows=currentRows()
     if pressed(keys.up) then row=math.max(1,row-1) followRow=true end
     if pressed(keys.down) then row=math.min(#rows,row+1) followRow=true end
@@ -3651,7 +3983,7 @@ local function updateAim(p,w,vel,speed,grounded,canInput,altDown,altPressed,dt,n
         m9kState.aim,m9kState.sprinting,m9kState.reloading,m9kRmb=m9k.readState(w,ply,keys)
         local hip=not m9kRmb and m9kState.aim<=0.001
         m9kState.hipSince=hip and (m9kState.hipSince or now) or nil
-        local shiftDown=ply:keyDown(keys.speed) or (key(keys.shift) and not inertia.jog)
+        local shiftDown=ply:keyDown(keys.speed) or (key(RK.gameSpeed) and not inertia.jog)
         local forkRun=m9kState.sprinting
         local stillSpeed=m9kState.stationaryShift and 20 or 10
         m9kState.stationaryShift=canInput and not menu and not learnL and not inertia.pointOn and grounded
@@ -3686,7 +4018,7 @@ local function updateAim(p,w,vel,speed,grounded,canInput,altDown,altPressed,dt,n
     local canAim=p.enabled==1 and not stationaryShift and not (learnL and learnL.phase~="centre") and (isM9k or not native)
     local altGun=isM9k and m9k.altAim[activeClass] or false
     inertia.altAims=activeFirearm and canAim and (not isM9k or altGun) or false
-    local click=inertia.altAims
+    local click=inertia.altAims and inertia.oneAlt
     if (isM9k and not altGun) or not canAim or (cfg.aimToggle==0 and not click) then
         aimLatched=false
     elseif canInput and not menu and altPressed then
@@ -3803,51 +4135,40 @@ hook.add("think","weapons_update",function()
     local frameTime=timer.frametime()
     local dt=clamp(frameTime,0,0.05)
     local canInput=not blocked()
-    local altDown=key(keys.alt)
+    local altDown=RK.down("aim",true)
+    local oneAlt=RK.same("aim","look")
+    inertia.oneAlt=oneAlt
     local altPressed=altDown and not altWasDown
     altWasDown=altDown
-    if isOwner and pressed(keys.toggle) and canInput then setMenu(not menu) end
+    if pressed("menu") and canInput and (isOwner or menu or hudAvailable()) then setMenu(not menu) end
     if canInput and not menu and cfg.enabled~=0 and ply:isValid() and ply:isAlive() and not ply:inVehicle() then
-        if pressed(keys.r) and altDown then
+        local okC,cursor=pcall(input.getCursorVisible)
+        cursor=okC and cursor or false
+        if pressed("lowready2") and not cursor then
             local from=inertia.stance or 0
             if from==0 and inertia.stancePrevAt and timer.realtime()-inertia.stancePrevAt<0.6 then from=inertia.stancePrev end
             inertia.stance=from==1 and 0 or 1
             inertia.jogHand=inertia.stance==0
             inertia.lowHold=true
-            status=inertia.stance==1 and "Low ready (ALT+R again, fire or aim to bring it up)" or "Weapon up"
+            status=inertia.stance==1 and "Low ready ("..RK.name("lowready2").." again, fire or aim to bring it up)" or "Weapon up"
             inertia.notice={text=({[0]="WEAPON UP","LOW READY","SLING","LOW LEFT"})[inertia.stance],at=timer.realtime()}
         end
         -- point shooting
-        local okM,mid=pcall(input.isMouseDown,109)
-        local okC,cursor=pcall(input.getCursorVisible)
-        mid=okM and mid and not (okC and cursor) or false
-        local now,flip=timer.realtime(),false
-        if mid and not inertia.midAt then
-            inertia.midAt=now
-            flip=true
-        elseif not mid then
-            inertia.midAt=nil
-        end
-        if flip then
+        local now=timer.realtime()
+        if pressed("point") and not cursor then
             inertia.point=not inertia.point
-            status=inertia.point and "Point shooting ON (MIDDLE MOUSE)" or "Point shooting OFF"
+            status=inertia.point and "Point shooting ON ("..RK.name("point")..")" or "Point shooting OFF"
         end
-        inertia.side=inertia.side or {}
         for i=1,2 do
-            local ok,down=pcall(input.isMouseDown,109+i)
-            down=ok and down and not (okC and cursor) or false
-            if down and not inertia.side[i] then
+            if pressed(i==1 and "lowready" or "lowleft") and not cursor then
                 local want=i==1 and 1 or 3
                 local same=(inertia.stance or 0)==want and not (want==3 and inertia.tall)
                 inertia.stance,inertia.tall=same and 0 or want,nil
                 inertia.jogHand=same
-                status=({[0]="Weapon up","Low ready (MOUSE4 again, fire or aim to bring it up)","","Low left (MOUSE5 again, fire or aim to bring it up)"})[inertia.stance]
+                status=({[0]="Weapon up","Low ready ("..RK.name("lowready").." again, fire or aim to bring it up)","","Low left ("..RK.name("lowleft").." again, fire or aim to bring it up)"})[inertia.stance]
                 inertia.notice={text=({[0]="WEAPON UP","LOW READY","","LOW LEFT"})[inertia.stance],at=now}
             end
-            inertia.side[i]=down
         end
-    else
-        inertia.midAt=nil
     end
     if menu then menuInput(canInput) end
     if cfg.enabled==0 or not ply:isValid() or not ply:isAlive() or ply:inVehicle() then
@@ -3866,11 +4187,11 @@ hook.add("think","weapons_update",function()
     local grounded=ply:isOnGround()
     crouchBlend=expTo(crouchBlend,ply:isCrouching() and 1 or 0,10,dt)
     if not altDown then inertia.altLook=nil
-    elseif altPressed and canInput and not menu and (inertia.stance or 0)>0 and not inertia.autoStance then inertia.altLook=true end
+    elseif oneAlt and altPressed and canInput and not menu and (inertia.stance or 0)>0 and not inertia.autoStance then inertia.altLook=true end
     if inertia.altLook then altDown,altPressed=false,false end
-    if inertia.altAims then
+    if inertia.altAims and oneAlt then
         local nowA=timer.realtime()
-        if altPressed and canInput and not menu and not key(keys.ctrl) then inertia.altAt=nowA end
+        if altPressed and canInput and not menu and not RK.beaten("aim") then inertia.altAt=nowA end
         if inertia.lowHold then inertia.altAt=nil end
         altPressed=false
         if not altDown then
@@ -4002,7 +4323,7 @@ function inertia.freeLook(ang)
     local dt=clamp(now-(F.t or now),0,0.05)
     F.t=now
     local down
-    if inertia.altAims and not inertia.altLook then down=inertia.altAt and now-inertia.altAt>=0.22 else down=key(keys.alt) and not key(keys.ctrl) end
+    if inertia.altAims and inertia.oneAlt and not inertia.altLook then down=inertia.altAt and now-inertia.altAt>=0.22 else down=RK.down("look") end
     local okC,cursor=pcall(input.getCursorVisible)
     down=down and not menu and not (okC and cursor) and not blocked() and ply:isAlive()
     local eye=ply:getEyeAngles()
@@ -5074,7 +5395,7 @@ do
                 end
             end
         end
-        hook.add("playerchat","weapons_point_recal",function(who,text)
+        RO_SAID.add("weapons_point_recal",function(who,text)
             if who~=player() or type(text)~="string" then return end
             local said=string.lower(text)
             if not string.find(said,"!recal",1,true) then return end
@@ -5471,7 +5792,7 @@ local function formatValue(d,v)
     if d[5]<0.01 then return string.format("%.3f",v) end
     return string.format("%.2f",v)
 end
-local tabNames={"SIGHTS","MOTION","FEEL","SYSTEM","COLORS"}
+local tabNames={"SIGHTS","MOTION","FEEL","SYSTEM","COLORS","KEYS"}
 local tabHints={nil,"SPRING / WEIGHT / GAIT / CAMERA","RECOIL / SPRINT / WALLS / BREATHING","TRANSITIONS / HIP / CROSSHAIR / SAVING","HUD / WHEEL / AIM DOT / MENU COLOURS"}
 local mouseWas=false local dragRow=nil
 local function drawSettings()
@@ -5497,15 +5818,17 @@ local function drawSettings()
         if click and hot then fn() end
     end
     rect(x,y,width,h,UI.bg) rect(x,y,width,2,UI.accent)
-    text(x+10,y+9,"REALISM OVERHAUL",UI.accent,"Trebuchet18")
-    local aimLabel="CLICK LEFT ALT TO AIM, HOLD TO LOOK ROUND"
+    text(x+10,y+9,"REALISM OVERHAUL"..(RO_VERSION and "  "..RO_VERSION or ""),UI.accent,"Trebuchet18")
+    local U=RO_UPDATE
+    if U and U.new then button(x+width-169,y+8,126,23,U.busy and "UPDATING..." or "UPDATE TO "..U.new,true,U.apply,U.busy) end
+    local aimLabel=RK.same("aim","look") and "CLICK "..RK.name("aim").." TO AIM, HOLD TO LOOK ROUND" or RK.name("aim").." TO AIM, HOLD "..RK.name("look").." TO LOOK ROUND"
     if activeM9k and not m9k.altAim[activeClass] then aimLabel="HOLD RMB TO AIM" end
     text(x+10,y+31,aimLabel,UI.muted)
     button(x+width-37,y+8,27,23,"X",false,function() setMenu(false) end)
     local firstTab=globalFields.dev and 1 or 2
-    local tw=math.floor((width-20)/(6-firstTab))
-    for i=firstTab,5 do
-        button(x+10+tw*(i-firstTab),y+51,tw-2,24,string.format("%02d %s",i-firstTab+1,tabNames[i]),tab==i,function() selectTab(i) end)
+    local tw=math.floor((width-20)/(7-firstTab))
+    for i=firstTab,6 do
+        button(x+10+tw*(i-firstTab),y+51,tw-2,24,tabNames[i],tab==i,function() selectTab(i) end)
     end
     local held="unsupported"
     if activeClass then
@@ -5624,7 +5947,7 @@ local function drawSettings()
     button(x+10+fw*2,fy,fw-2,24,"RESET TAB",false,resetTab)
     button(x+10+fw*3,fy,fw-2,24,"RESET ALL",false,resetAll)
     text(x+10,fy+28,(dirty and "* " or "")..status,dirty and UI.warn or UI.muted)
-    text(x+10,fy+44,"Arrows adjust | CTRL fine | SHIFT coarse | PGUP/PGDN tabs | F6 close",UI.muted,"DebugFixedSmall")
+    text(x+10,fy+44,"Arrows adjust | CTRL fine | SHIFT coarse | PGUP/PGDN tabs | "..RK.name("menu").." close",UI.muted,"DebugFixedSmall")
     if preview and cfg.guide==1 then
         local cx,cy=sw/2,sh/2
         render.setColor(UI.accent)
@@ -5639,14 +5962,17 @@ end
 UI.sel=1
 UI.presets={{236,243,241},{160,176,180},{60,210,255},{92,170,255},{130,184,230},{83,204,182},{70,200,120},{214,222,90},
     {246,174,100},{250,114,108},{255,60,60},{255,105,180},{180,120,255}}
-UI.drawColours=function()
-    if not menu then mouseWas=false dragRow=nil wheelDelta=0 return end
+UI.fonts=function()
     if not UI.fHead then
         UI.fHead=render.createFont("Roboto",20,700,true,false,false,false,0,false,0)
         UI.fName=render.createFont("Roboto",16,500,true,false,false,false,0,false,0)
         UI.fSmall=render.createFont("Roboto",13,400,true,false,false,false,0,false,0)
         UI.fMicro=render.createFont("Roboto",11,600,true,false,false,false,0,false,0)
     end
+end
+UI.drawColours=function()
+    if not menu then mouseWas=false dragRow=nil wheelDelta=0 return end
+    UI.fonts()
     local _,sh=render.getResolution()
     local W,H=440,534
     local X,Y=24,math.max(8,math.floor((sh-H)/2))
@@ -5740,9 +6066,100 @@ UI.drawColours=function()
     render.setRGBA(20,23,33,255) render.drawRoundedBoxEx(9,X,Y+H-24,W,24,false,false,true,true)
     render.setRGBA(255,255,255,18) render.drawRect(X,Y+H-24,W,1)
     if dirty then label(UI.fMicro,X+12,Y+H-18,"NOT SAVED",240,190,60) else label(UI.fMicro,X+12,Y+H-18,string.upper(status or ""),150,157,175) end
-    label(UI.fMicro,X+W-12,Y+H-18,"X BACK   |   F6 CLOSE   |   CHAT  !HUDCOLOR",150,157,175,2)
+    label(UI.fMicro,X+W-12,Y+H-18,"X BACK   |   "..RK.name("menu").." CLOSE   |   CHAT  !HUDCOLOR",150,157,175,2)
 end
-if isOwner then hook.add("drawhud","weapons_console_draw",function() if tab==5 and not globalFields.dev then UI.drawColours() else drawSettings() end end) end
+
+-- the keys page
+UI.drawKeys=function()
+    if not menu then mouseWas=false dragRow=nil wheelDelta=0 return end
+    UI.fonts()
+    local sw,sh=render.getResolution()
+    local W=math.min(720,sw-16)
+    local half=math.floor((W-36)/2)
+    if UI.keyCount~=#RK.list then
+        UI.keyCount=#RK.list
+        local groups,by={},{}
+        for _,d in ipairs(RK.list) do
+            local g=by[d.group]
+            if not g then g={name=d.group} by[d.group]=g groups[#groups+1]=g end
+            g[#g+1]=d
+        end
+        UI.keyCols={{tall=0},{tall=0}}
+        for _,g in ipairs(groups) do
+            local c=UI.keyCols[1].tall<=UI.keyCols[2].tall and UI.keyCols[1] or UI.keyCols[2]
+            c[#c+1]=g c.tall=c.tall+21+#g*25
+        end
+    end
+    local H=34+10+math.max(UI.keyCols[1].tall,UI.keyCols[2].tall)+94
+    local X,Y=math.max(8,math.min(24,sw-W-8)),math.max(4,math.floor((sh-H)/2))
+    local mx,my=-1,-1
+    local ok,a,b=pcall(input.getCursorPos) if ok then mx,my=a,b end
+    local down=mouse() and not blocked()
+    local click=down and not mouseWas
+    mouseWas=down
+    wheelDelta=0
+    local function hov(x,y,w,h) return mx>=x and mx<=x+w and my>=y and my<=y+h end
+    local function label(font,x,y,str,r,g,bl,align) render.setFont(font) render.setRGBA(r,g,bl,255) render.drawText(x,y,str,align or 0) end
+    local ar,ag,ab=92,170,255
+    if cfg.colOn==1 then ar,ag,ab=cfg.colMenuR,cfg.colMenuG,cfg.colMenuB end
+    if RK.wait and input.isGameUIVisible() then RK.wait=nil end
+    RK.look()
+    render.setRGBA(0,0,0,58) render.drawRoundedBox(9,X-3,Y-2,W+6,H+8)
+    render.setRGBA(74,92,140,255) render.drawRoundedBox(9,X-1,Y-1,W+2,H+2)
+    render.setRGBA(16,18,26,247) render.drawRoundedBox(9,X,Y,W,H)
+    render.setRGBA(26,30,44,255) render.drawRoundedBoxEx(9,X,Y,W,34,true,true,false,false)
+    render.setRGBA(ar,ag,ab,255) render.drawRect(X,Y+32,W,2) render.drawRoundedBox(3,X+14,Y+13,7,7)
+    label(UI.fHead,X+28,Y+6,"REALISM OVERHAUL",233,237,246)
+    label(UI.fSmall,X+W-40,Y+11,"Keys",150,157,175,2)
+    local hc=hov(X+W-27,Y+7,20,20)
+    render.setRGBA(hc and 232 or 150,hc and 84 or 58,hc and 84 or 58,255) render.drawRoundedBox(4,X+W-27,Y+7,20,20)
+    label(UI.fName,X+W-17,Y+9,"X",255,255,255,1)
+    if click and hc then RK.wait=nil if isOwner then selectTab(4) else setMenu(false) end return end
+    local hint
+    for c=1,2 do
+        local x,y=X+12+(c-1)*(half+12),Y+44
+        for _,g in ipairs(UI.keyCols[c]) do
+            label(UI.fMicro,x+2,y+5,g.name,ar,ag,ab)
+            y=y+21
+            for i,d in ipairs(g) do
+                local own,wait=RK.own[d.id]~=nil,RK.wait and RK.wait.id==d.id
+                local bx,bw=x+half-150,128
+                local hr,hb,hx=hov(x,y,half,24),hov(bx,y+2,bw,20),own and hov(x+half-19,y+2,18,20)
+                render.setRGBA(hr and 52 or 30,hr and 59 or 34,hr and 82 or 47,255) render.drawRoundedBox(4,x,y,half,23)
+                label(UI.fName,x+9,y+3,d.name,233,237,246)
+                if wait then render.setRGBA(ar,ag,ab,255) elseif hb then render.setRGBA(74,84,116,255) else render.setRGBA(16,18,26,255) end
+                render.drawRoundedBox(4,bx,y+2,bw,19)
+                local clash=RK.clashes and RK.clashes[d.id]
+                if wait then label(UI.fSmall,bx+bw/2,y+5,"PRESS A KEY",10,12,18,1)
+                elseif clash and own then label(UI.fSmall,bx+bw/2,y+5,RK.name(d.id),240,190,60,1)
+                elseif own then label(UI.fSmall,bx+bw/2,y+5,RK.name(d.id),ar,ag,ab,1)
+                else local n=RK.name(d.id) local f=n=="none" and 110 or 205 label(UI.fSmall,bx+bw/2,y+5,n,f,f,f+8,1) end
+                if own then label(UI.fName,x+half-10,y+3,"x",hx and 255 or 150,hx and 120 or 157,hx and 120 or 175,1) end
+                if hr then hint=own and clash and RK.name(d.id)..": "..clash or hx and "Back to its first key: "..RK.defName(d.id) or nil end
+                if click and hx then RK.wait=nil RK.reset(d.id) RK.said="Back to "..RK.name(d.id)
+                elseif click and hb then if wait then RK.wait=nil else RK.choose(d.id) RK.said=nil end end
+                y=y+25
+            end
+        end
+    end
+    local fy=Y+H-84
+    if RK.wait then hint="Press the new key, with SHIFT, CTRL or ALT held if you like.  ESC: leave it as it was   BACKSPACE: no key" end
+    label(UI.fSmall,X+14,fy+2,hint or "Click a key to change it. Yours are in colour; x brings the first one back.",hint and 240 or 150,hint and 205 or 157,hint and 120 or 175)
+    local hd=hov(X+12,fy+24,W-24,28)
+    render.setRGBA(hd and 185 or 150,hd and 132 or 105,hd and 60 or 45,255) render.drawRoundedBox(6,X+12,fy+24,W-24,28)
+    local sure=UI.keysSure and timer.realtime()<UI.keysSure
+    label(UI.fName,X+W/2,fy+30,sure and "Click again: every key as it came" or "All keys as they came",233,237,246,1)
+    if click and hd then
+        if sure then UI.keysSure=nil RK.wait=nil RK.reset() RK.said="All keys as they came" else UI.keysSure=timer.realtime()+3 end
+    end
+    render.setRGBA(20,23,33,255) render.drawRoundedBoxEx(9,X,Y+H-24,W,24,false,false,true,true)
+    label(UI.fMicro,X+12,Y+H-18,string.upper(RK.said or "Saved as you change them, and kept through updates"),150,157,175)
+    label(UI.fMicro,X+W-12,Y+H-18,(isOwner and "X BACK   |   " or "")..RK.name("menu").." CLOSE   |   CHAT  !HUDHELP",150,157,175,2)
+end
+hook.add("drawhud","weapons_console_draw",function()
+    if tab==6 then UI.drawKeys() elseif not isOwner then return
+    elseif tab==5 and not globalFields.dev then UI.drawColours() else drawSettings() end
+end)
 
 -- colour commands
 if CLIENT then (function()
@@ -5757,7 +6174,7 @@ if CLIENT then (function()
             end
         end
     end
-    hook.add("playerchat","weapons_hudcolor",function(who,said)
+    RO_SAID.add("weapons_hudcolor",function(who,said)
         if who~=player() or type(said)~="string" then return end
         if string.lower(string.sub(said,1,9))~="!hudcolor" then return end
         local words={}
@@ -5783,19 +6200,19 @@ if CLIENT then (function()
         for _,d in ipairs(globalFields[4]) do lines[#lines+1]=d[1].."="..math.floor(cfg[d[1]]) end
         pcall(file.write,globalFields.colourFile,table.concat(lines,"\n"))
     end)
-    hook.add("playerchat","weapons_switchcrosshair",function(who,said)
+    RO_SAID.add("weapons_switchcrosshair",function(who,said)
         if who~=player() or type(said)~="string" or string.lower(string.trim(string.sub(said,1,24)))~="!switchcrosshair" then return end
         cfg.helmetDot=cfg.helmetDot==1 and 0 or 1
         pcall(print,"Helmet cam crosshair: "..(cfg.helmetDot==1 and "third person" or "first person"))
         if isOwner then pcall(saveSettings) end
     end)
-    hook.add("playerchat","weapons_shoulder",function(who,said)
+    RO_SAID.add("weapons_shoulder",function(who,said)
         if who~=player() or type(said)~="string" or string.lower(string.trim(string.sub(said,1,12)))~="!shoulder" then return end
         cfg.camShoulder=cfg.camShoulder<0 and 1 or -1
         pcall(print,"Third-person camera over the "..(cfg.camShoulder<0 and "left" or "right").." shoulder")
         if isOwner then pcall(saveSettings) end
     end)
-    hook.add("playerchat","weapons_hudcrosshair",function(who,said)
+    RO_SAID.add("weapons_hudcrosshair",function(who,said)
         if who~=player() or type(said)~="string" then return end
         local text=string.lower(string.trim(string.sub(said,1,24)))
         if string.sub(text,1,13)~="!hudcrosshair" then return end
@@ -7404,6 +7821,7 @@ do (function()
     function JUMP.unlead()
         JUMP.led=nil
         local R=HANDGUN.RL
+        if R and not R.free and B.long and R.fore[B.heldClass or ""] then R.still,R.fade=true,timer.realtime()+0.3 return end
         if not (R and R.free) then pcall(OWNER.resetGesture,OWNER,6) pcall(OWNER.setupBones,OWNER) end
     end
     local function jumpZero(pass)
@@ -7488,7 +7906,8 @@ do (function()
         end
         -- support arm
         local armL
-        if carry and (JUMP.free or JUMP.still or air) then
+        local led=JUMP.led and not (HANDGUN.RL and HANDGUN.RL.on)
+        if carry and (JUMP.free or JUMP.still or led or air) then
             local G=HANDGUN.grip[B.hold or ""]
             local mr=JUMP.idx.R_Hand and OWNER:getBoneMatrix(JUMP.idx.R_Hand[1])
             local i1,i2,i3=JUMP.idx.L_UpperArm,JUMP.idx.L_Forearm,JUMP.idx.L_Hand
@@ -7497,11 +7916,11 @@ do (function()
                 local S,E0,H0=m1:getTranslation(),m2:getTranslation(),m3:getTranslation()
                 local T,TA=localToWorld(G[1],G[2] or ZERO,mr:getTranslation(),mr:getAngles())
                 local la,lb=V3.len(E0-S),V3.len(H0-E0)
-                if not JUMP.free and not JUMP.still then
+                if not JUMP.free and not JUMP.still and not led then
                     JUMP.loose=V3.len(H0-T)>2.2 and V3.len(T-S)<la+lb-0.4 and (JUMP.loose or 0)+dt or 0
                     if JUMP.loose>0.07 then JUMP.free=true end
                 end
-                if JUMP.free or JUMP.still then
+                if JUMP.free or JUMP.still or led then
                     local to=T-S
                     local d=clamp(V3.len(to),math.abs(la-lb)+0.5,la+lb-0.4)
                     local dir=V3.norm(to)
@@ -7590,7 +8009,7 @@ do (function()
                     end
                 end
                 local need=into.rel(e.need,coming,goal)
-                if not JUMP.still then need=share(need,a) end
+                if not JUMP.still and not (led and armL and armL[n]) then need=share(need,a) end
                 JUMP.prev[n]=need
                 OWNER:manipulateBoneAngles(b,need)
             end
@@ -7967,12 +8386,12 @@ do (function()
             inertia.prone=on
             pcall(concmd,on and "+duck" or "-duck")
             B.tellProne=on
-            status=on and "Prone (CTRL+ALT or jump to get up)" or "Up"
+            status=on and "Prone ("..RK.name("prone").." or jump to get up)" or "Up"
         end
         function RO_BODYFIX.keys()
             if inertia.prone then return end
-            if ply:keyDown(IN_KEY.DUCK or 4) and not key(keys.ctrl) then pcall(concmd,"-duck") end
-            if ply:keyDown(IN_KEY.WALK or 262144) and not key(keys.alt) then pcall(concmd,"-walk") end
+            if ply:keyDown(IN_KEY.DUCK or 4) and not key(RK.game("+duck",keys.ctrl)) then pcall(concmd,"-duck") end
+            if ply:keyDown(IN_KEY.WALK or 262144) and not key(RK.game("+walk",keys.alt)) then pcall(concmd,"-walk") end
         end
         pcall(RO_BODYFIX.keys)
         hook.add("think","weapons_prone_keys",function()
@@ -7980,7 +8399,15 @@ do (function()
             local t=timer.realtime()
             if inertia.prone and (not ply:isAlive() or ply:inVehicle()) then set(false) return end
             if blocked() or menu then downC,downA=nil,nil return end
-            local c,a=key(keys.ctrl),key(keys.alt)
+            local b=RK.bind.prone
+            if not (b[2] and RK.modOf[b[1]]) then
+                local d=RK.down("prone")
+                if d and not done then set(not inertia.prone) end
+                done=d
+                if inertia.prone and key(RK.game("+jump",65)) then set(false) end
+                return
+            end
+            local c,a=not RK.wait and RK.modDown(b[2]),not RK.wait and RK.raw(b[1])
             downC=c and (downC or t) or nil
             downA=a and (downA or t) or nil
             if not (c and a) then done=nil end
@@ -7988,9 +8415,9 @@ do (function()
                 done=true
                 set(not inertia.prone)
             end
-            if inertia.prone and key(KEY.SPACE or 65) then set(false) end
+            if inertia.prone and key(RK.game("+jump",65)) then set(false) end
         end)
-        hook.add("playerchat","weapons_prone_chat",function(who,said)
+        RO_SAID.add("weapons_prone_chat",function(who,said)
             if who~=ply or type(said)~="string" or #said>7 then return end
             if string.lower(string.sub(said,1,6))=="!prone" then set(not inertia.prone) end
         end)
@@ -8201,7 +8628,8 @@ do (function()
     end
     -- support hand grip
     RL.fore={m9k_ump45={1,0,"post"},m9k_kac_pdw={1,0,"post"},m9k_ares_shrike={5.3,0,"post"},m9k_auga3={-1.7,0,"post"},m9k_usc={-2.2,0,"post"},
-        m9k_mp7={-3.2,0,"post"},m9k_mp9={-6.7,0,"post"},m9k_smgp90={-6,0,"post"},m9k_magpulpdr={-4.5,0,"post"},m9k_uzi={-4,0},m9k_tec9={-3,0},m9k_famas={-4,0},m9k_l85={-4,0}}
+        m9k_mp7={-3.2,0,"post"},m9k_mp9={-6.7,0,"post"},m9k_smgp90={-6,0,"post"},m9k_magpulpdr={-4.5,0,"post"},m9k_uzi={-4,0},m9k_tec9={-3,0},m9k_famas={-4,0},m9k_l85={-4,0},
+        m9k_remington870={0,0}}
     RL.low={cidle_rpg=1,cwalk_rpg=1,cidle_ar2=1,cwalk_ar2=1,cidle_smg1=1,cwalk_smg1=1,cidle_shotgun=1,cwalk_shotgun=1,cidle_crossbow=1,cwalk_crossbow=1}
     function RL.hold(now,reload)
         if not RL.free then
@@ -8209,7 +8637,7 @@ do (function()
             if reload then pcall(OWNER.resetGesture,OWNER,0) end
             if not B.slung then
                 pcall(OWNER.setIK,OWNER,false)
-                pcall(OWNER.playGesture,OWNER,"fist_block",true,6,1)
+                if not RL.fade then pcall(OWNER.playGesture,OWNER,"fist_block",true,6,1) end
                 B.noIK,B.lw,B.lwV,B.letGo,RL.still=true,1,0,nil,true
             end
             pcall(OWNER.setupBones,OWNER) READ.tick=READ.tick+1
@@ -8227,7 +8655,7 @@ do (function()
         RL.foreOn,RL.lowOn=nil,nil
         if RL.free then
             RL.free=nil
-            if RL.still and (B.stow or kind=="shell" and RL.stage~="last" or timer.curtime()<(RL.ends or 0)-0.1) then RL.fade=timer.realtime()+0.36 return end
+            if RL.still and (B.stow or JUMP.on~=0 or kind=="shell" and RL.stage~="last" or timer.curtime()<(RL.ends or 0)-0.1) then RL.fade=timer.realtime()+0.36 return end
             if RL.still then RL.still=nil pcall(OWNER.resetGesture,OWNER,6) end
             pcall(OWNER.setupBones,OWNER) READ.tick=READ.tick+1
             if B.ease then B.ease.ask=true end
@@ -8246,6 +8674,7 @@ do (function()
         if RL.fade and now>=RL.fade then
             RL.fade=nil
             if RL.on or RL.foreOn or RL.lowOn then return end
+            if JUMP.led then RL.still=nil return end
             RL.still=nil pcall(OWNER.resetGesture,OWNER,6)
             pcall(OWNER.setupBones,OWNER) READ.tick=READ.tick+1
             if B.ease then B.ease.ask=true end
@@ -9932,6 +10361,12 @@ do (function()
                     EASE.off[n]=left and string.sub(n,1,2)~="L_" and ZERO or rel(EASE.joint(new,n),EASE.joint(EASE.from,n))
                 end
                 EASE.off.z=left and 0 or clamp(EASE.from.z-new.z,-30,30)
+                EASE.settle=who=="body" and (EASE.who=="still" or EASE.who=="jump") and not (HANDGUN.RL and HANDGUN.RL.on) and (HANDGUN.RL and HANDGUN.RL.fore[B.heldClass or ""] and 8 or 3) or again and EASE.settle or nil
+            elseif EASE.settle and EASE.t and who=="body" then
+                EASE.settle=EASE.settle>1 and EASE.settle-1 or nil
+                EASE.t=t
+                for _,n in ipairs(POSED) do EASE.off[n]=rel(EASE.joint(new,n),EASE.joint(EASE.from,n)) end
+                EASE.off.z=clamp(EASE.from.z-new.z,-30,30)
             end
         end
         EASE.who,EASE.seq,EASE.raw=who,seq,new
@@ -10115,23 +10550,29 @@ return function(ply,hudAvailable,isEnabled,profileName,getNotice,opt,tired,share
         return font
     end
     -- key list
-    local HELP={
-        {"R or ALT","health and ammo (held: numbers)"},{"ALT (click)","aim, again to lower (M9K: hold RMB)"},{"MIDDLE MOUSE","point shooting"},
-        {"MOUSE4 or ALT+R","low ready"},{"MOUSE5","low left"},{"!sling  !lowcarry","other carries (fire to come up)"},
-        {"SHIFT","jog"},{"SHIFT twice, hold","sprint"},{"SHIFT+CTRL","combat roll (!croll on/off)"},
-        {"ALT (hold)","freelook"},{"C","rest the weapon on a ledge"},{"SHIFT+N","night vision"},
-        {"G (hold)","weapon wheel"},{"G (tap)","last weapon"},{"B (hold)","carry wheel"},{"B (tap)","weapon up / last carry"},
-        {"8 or !thirdperson","chase camera (!shoulder: side)"},{"9 or !helmetcam","camera in your own head"},
-        {"F6 or !weapons","settings (chip owner)"},{"!hudcrosshair","crosshair on/off"},{"!switchcrosshair","helmet cam crosshair"},
-        {"!tracers [colour] [n]","tracers on/off"},{"!painvoice","hit voices on/off"},{"!weapondrop","drop it when you die (owner)"},
-        {"!fixbody","body stuck in a pose"},{"!hudrequest","others ask for this HUD (SYSTEM)"},{"!hudhelp","this list again"},
-    }
+    local HELP
+    local function helpList()
+        local n=RO_KEYS.name
+        local one=RO_KEYS.same("aim","look")
+        return {
+            {"R or "..n("look"),"health and ammo (held: numbers)"},{n("aim")..(one and " (click)" or ""),"aim, again to lower (M9K: hold RMB)"},{n("point"),"point shooting"},
+            {n("lowready").." or "..n("lowready2"),"low ready"},{n("lowleft"),"low left"},{"!sling  !lowcarry","other carries (fire to come up)"},
+            {n("jog"),"jog"},{n("jog").." twice, hold","sprint"},{RO_KEYS.own.roll and RO_KEYS.own.roll[1] and n("roll") or "SHIFT+CTRL","combat roll (!croll on/off)"},
+            {n("look").." (hold)","freelook"},{n("rest"),"rest the weapon on a ledge"},{n("nvg"),"night vision"},{n("prone"),"lie down"},
+            {n("wheel").." (hold)","weapon wheel"},{n("wheel").." (tap)","last weapon"},{n("carry").." (hold)","carry wheel"},{n("carry").." (tap)","weapon up / last carry"},
+            {n("third").." or !thirdperson","chase camera (!shoulder: side)"},{n("helmet").." or !helmetcam","camera in your own head"},
+            {n("menu").." or !weapons","settings, and keys of your own"},{"!hudcrosshair","crosshair on/off"},{"!switchcrosshair","helmet cam crosshair"},
+            {"!tracers [colour] [n]","tracers on/off"},{"!painvoice","hit voices on/off"},{"!weapondrop","drop it when you die (owner)"},
+            {"!fixbody","body stuck in a pose"},{"!hudrequest","others ask for this HUD (SYSTEM)"},{"!hudhelp","this list again"},
+        }
+    end
     local helpFit={}
     local function drawHelp(opacity)
         local w,h=render.getResolution()
         local F=helpFit
-        if F.w~=w or F.h~=h then
-            F.w,F.h=w,h
+        if F.w~=w or F.h~=h or F.keys~=RO_KEYS.turn then
+            F.w,F.h,F.keys=w,h,RO_KEYS.turn
+            HELP=helpList()
             for _,cols in ipairs({3,2}) do
                 for _,s in ipairs({1.5,1.25,1}) do
                     s=math.max(s*math.min(h/1080,w/1280),0.9)
@@ -10445,8 +10886,8 @@ return function(ply,hudAvailable,isEnabled,profileName,getNotice,opt,tired,share
             else bodyState(now,step) end
         end
         if not state.vis then state.health,state.weapon=nil,nil return end
-        local reload=ply:keyDown(IN_KEY.RELOAD or 8192) or (KEY.R~=nil and input.isKeyDown(KEY.R))
-        local alt=KEY.LALT~=nil and input.isKeyDown(KEY.LALT)
+        local reload=ply:keyDown(IN_KEY.RELOAD or 8192) or RO_KEYS.raw(RO_KEYS.gameReload)
+        local alt=RO_KEYS.down("look",true)
         if (reload or alt) and not (input.isGameUIVisible and input.isGameUIVisible()) and not ply:isTyping() then show(now,alt and not reload and 1.2 or nil) end
         local wep=ply:getActiveWeapon()
         if wep~=state.weapon then
@@ -10519,7 +10960,7 @@ return function(ply,hudAvailable,isEnabled,profileName,getNotice,opt,tired,share
         if w<=0 or h<=0 then return end
         local s=math.max(1.5,math.floor(math.min(w/1280,h/720)*1.7*2+0.5)/2)
         local font=fontFor(s)
-        local exact=input.isKeyDown(KEY.LALT)
+        local exact=RO_KEYS.down("look",true)
         local margin=18*s
         local rise=(1-state.alpha)*(1-state.alpha)*8*s
         local ox,oy=0,0
@@ -10568,6 +11009,11 @@ do (function(ply,opt,isThird)
         rifle ={delay=0.55,pitch=105,thick=1.2,parts={{-2.3,5,3.4,1.3,0},{2.3,5,3.3,1.3,0}},bend=7},
         pulse ={delay=0.50,pitch=95,thick=2.5,model="models/items/combine_rifle_cartridge01.mdl"},
     }
+    KINDS.drum={delay=0.5,pitch=90,thick=2.4,parts={{0,7.4,7.4,2.3,0}},
+        make={"models/props_c17/oildrum001.mdl",28.4,45.5,-0.5}}
+    KINDS.box={delay=0.5,late=0.31,pitch=75,thick=3,green=true,parts={{-0.3,5.4,3.4,6.2,0},{2.6,0.5,3.7,6.5,0}}}
+    local OWN={m9k_thompson="drum",m9k_m249lmg="box",m9k_m60="box",m9k_ares_shrike="box",m9k_winchester73=false}
+    local SISTER={v_hkmp5sd="models/weapons/v_navymp5.mdl",v_amd_65="models/weapons/v_dot_ak47.mdl"}
     local HL2={weapon_pistol="pistol",weapon_smg1="smg",weapon_ar2="pulse"}
     local REAL={
         ["c_pistol"]={"ValveBiped.clip",-0.11,0.01,0.15, -0.008,0.980,0.201, 1.000,0.009,-0.006, 5.4,2.2,1.2},
@@ -10635,6 +11081,7 @@ do (function(ply,opt,isThird)
         local ok,path=pcall(w.getViewModel,w)
         if not ok or type(path)~="string" then return nil end
         local name=string.match(string.lower(path),"([^/]+)%.mdl$")
+        if name and SISTER[name] then path=SISTER[name] name=string.match(path,"([^/]+)%.mdl$") end
         local t=name and REAL[name]
         if not t then return nil end
         if not t.kind then
@@ -10672,7 +11119,6 @@ do (function(ply,opt,isThird)
         local fp,fa=localToWorld(Vector(t[2],t[3],t[4])*GROW,Vector(t[5],t[6],t[7]):getAngleEx(Vector(t[8],t[9],t[10])),Vector(),turned)
         m.ip,m.ia=worldToLocal(Vector(),Angle(),fp,fa)
         h:setScale(Vector(GROW,GROW,GROW))
-        h:setNoDraw(false)
         return true
     end
     local HOLD={pistol="pistol",duel="pistol",smg="smg",ar2="rifle"}
@@ -10680,6 +11126,7 @@ do (function(ply,opt,isThird)
     local function kindOf(w)
         local class=string.lower(w:getClass() or "")
         if HL2[class] then return HL2[class] end
+        if OWN[class]~=nil then return OWN[class] or nil end
         if string.sub(class,1,7)=="weapon_" and not string.find(class,"m9k",1,true) and class~="weapon_base" then
             if class=="weapon_357" or class=="weapon_shotgun" or class=="weapon_crossbow" or class=="weapon_rpg" then return nil end
         end
@@ -10689,9 +11136,21 @@ do (function(ply,opt,isThird)
         local ok,hold=pcall(w.getHoldType,w)
         return ok and HOLD[hold] or nil
     end
+    local function sizeOf(kind,part)
+        local k=kind.make
+        return Vector(part[2]/(k and k[2] or SIDE),part[3]/(k and k[2] or SIDE),part[4]/(k and k[3] or SIDE))
+    end
     local function scrap(m)
         for _,h in ipairs(m.holos) do pcall(function() h:remove() end) end
         m.holos={}
+    end
+    local function show(m)
+        if m.seen then return end
+        if m.put and timer.realtime()>m.put then
+            m.seen=true
+            for _,h in ipairs(m.holos) do h:setNoDraw(false) end
+        end
+        m.put=m.put or timer.realtime()
     end
     local function place(m)
         if m.kind.real then
@@ -10701,18 +11160,20 @@ do (function(ply,opt,isThird)
             end
             local pos,ang=localToWorld(m.ip,m.ia,m.pos,m.ang)
             m.holos[1]:setPos(pos) m.holos[1]:setAngles(ang)
+            show(m)
             return
         end
         for i,h in ipairs(m.holos) do
             local part=m.kind.parts and m.kind.parts[i]
             if part then
                 local bend=(m.kind.bend or 0)*(part[1]<0 and -1 or 1)
-                local pos,ang=localToWorld(Vector(part[1],-math.abs(part[1])*0.12,0),Angle(0,bend,0),m.pos,m.ang)
+                local pos,ang=localToWorld(Vector(part[1],m.kind.bend and -math.abs(part[1])*0.12 or 0,m.kind.make and part[4]*m.kind.make[4] or 0),Angle(0,bend,0),m.pos,m.ang)
                 h:setPos(pos) h:setAngles(ang)
             else
                 h:setPos(m.pos) h:setAngles(m.ang)
             end
         end
+        show(m)
     end
     local function drop(o,kind,held)
         if not held and #mags>=MAX then scrap(table.remove(mags,1)) end
@@ -10741,12 +11202,13 @@ do (function(ply,opt,isThird)
         for i=1,n do
             if not hologram.canSpawn() then break end
             local part=kind.parts and kind.parts[i]
-            local h=hologram.create(pos,m.ang,kind.model or CUBE,part and Vector(part[2]/SIDE,part[3]/SIDE,part[4]/SIDE) or nil)
+            local h=hologram.create(pos,m.ang,kind.make and kind.make[1] or kind.model or CUBE,part and sizeOf(kind,part) or nil)
             if not h then break end
             if part then
                 pcall(function() h:setMaterial("phoenix_storms/gear") end)
-                pcall(function() h:setColor(Color(52,53,56)) end)
+                pcall(function() h:setColor(kind.green and Color(70,76,52) or Color(52,53,56)) end)
             end
+            h:setNoDraw(true)
             m.holos[#m.holos+1]=h
         end
         if #m.holos==0 then return end
@@ -10797,16 +11259,18 @@ do (function(ply,opt,isThird)
             if not kind then return end
             if opt("magDrop")==1 and (w:clip1() or 0)>0 then return end
             lastAt=now
-            local wait=kind.delay
+            timer.simple(0.1,function()
+            local wait=kind.delay-0.1
             pcall(function()
                 local v=w:getNetworkVars()
                 local ends=v and v.FinishReload or 0
-                if ends>timer.curtime() then wait=math.max(0.3,(ends-timer.curtime())*0.21) end
+                if ends>timer.curtime() then wait=math.max(0.2,(ends-timer.curtime())*(kind.late or 0.21)) end
             end)
             timer.simple(wait,function()
                 pcall(function()
                     if who:isValid() and who:isAlive() and who:getActiveWeapon()==w then drop(who,kind) end
                 end)
+            end)
             end)
         end)
     end)
@@ -10824,7 +11288,7 @@ do (function(ply,opt,isThird)
                     for i,h in ipairs(m.holos) do
                         local part=m.kind.parts and m.kind.parts[i]
                         local g=m.kind.real and GROW*f or f
-                        h:setScale(part and Vector(part[2]/SIDE,part[3]/SIDE,part[4]/SIDE)*f or Vector(g,g,g))
+                        h:setScale(part and sizeOf(m.kind,part)*f or Vector(g,g,g))
                     end
                     return
                 end
@@ -11234,13 +11698,12 @@ do (function(ply,hudAvailable,opt,isBusy,profileName,carry)
             st.cur=active
             if active and active:isValid() then st.recent[kindOf(active,active:getClass())]=active end
         end
-        local down=input.isKeyDown(KEY.G or 17)
+        local down=RO_KEYS.down("wheel")
         if st.open then
             if not ply:isAlive() or isBusy() then shut(false)
             elseif not down then shut(true)
             elseif not st.cursor and timer.realtime()-st.at>=TAP then st.cursor=true pcall(input.enableCursor,true) end
-        elseif not ply:isAlive() or isBusy() or input.getCursorVisible()
-            or input.isKeyDown(KEY.LSHIFT or 79) or input.isKeyDown(KEY.RSHIFT or 80) then
+        elseif not ply:isAlive() or isBusy() or input.getCursorVisible() or not down and RO_KEYS.raw(RO_KEYS.bind.wheel[1] or 0) then
             st.armed=false
         elseif not down then
             st.armed=true
@@ -11404,7 +11867,7 @@ do (function(ply,hudAvailable,opt,isBusy,profileName,carry)
             CW.armed=false
             return
         end
-        local down=input.isKeyDown(KEY.B or 12)
+        local down=RO_KEYS.down("carry")
         if CW.open then
             if not ply:isAlive() or isBusy() then carryShut(false)
             elseif not down then carryShut(true)
@@ -11509,32 +11972,59 @@ do (function()
         pcall(concmd,on and "+walk" or "-walk")
     end
     hook.add("inputPressed","weapons_gait",function(k)
-        if k~=keys.shift or menu or blocked() or not live() then return end
+        if not RK.hit("jog",k) or menu or blocked() or not live() then return end
         local t=timer.realtime()
         T.tier=(t-T.down<0.35 or t-T.up<0.25) and 2 or 1
         T.down=t
-        if T.tier==1 then letGo(t) end
+        if T.tier==1 then letGo(t)
+        elseif RK.bind.jog[1]~=RK.gameSpeed then T.held=true pcall(concmd,"+speed") end
     end)
     hook.add("inputbindpressed","weapons_gait_use",function(bind)
-        if bind~="+use" or not T.walk or key(keys.alt) then return end
+        if bind~="+use" or not T.walk or key(RK.gameWalk) then return end
         T.use=timer.realtime()+0.3
         walk(false,timer.realtime())
     end)
     hook.add("think","weapons_gait",function()
         local t=timer.realtime()
         local on=live()
-        if T.tier>0 and not (on and key(keys.shift)) then T.tier,T.up=0,t end
+        if T.tier>0 and not (on and RK.down("jog",true)) then
+            T.tier,T.up=0,t
+            if T.held then T.held=nil pcall(concmd,"-speed") end
+        end
         inertia.jog=T.tier==1
         if T.tier==1 and t>=T.speedAt and ply:keyDown(keys.speed) then letGo(t) end
         local moving=false
-        if on and T.tier==0 and t>=(T.use or 0) and not ply:keyDown(DUCK) and not ply:isCrouching() then
+        if on and T.tier==0 and t>=(T.use or 0) and not ply:keyDown(DUCK) and not ply:isCrouching() and not ply:keyDown(keys.speed) then
             for _,k in ipairs(MOVES) do if ply:keyDown(k) then moving=true break end end
         end
         if moving~=T.walk then walk(moving,t)
         elseif t>=T.walkAt and ((moving and not ply:keyDown(WALK)) or (T.tier>0 and ply:keyDown(WALK))) then walk(moving,t) end
     end)
-    hook.add("removed","weapons_gait",function() if T.walk then pcall(concmd,"-walk") end end)
+    hook.add("removed","weapons_gait",function() if T.walk then pcall(concmd,"-walk") end if T.held then pcall(concmd,"-speed") end end)
 end)() end
+if isOwner then
+    do
+        local name="realism_overhaul_switches.txt"
+        local was=string.match(RO_STORE.read(name) or "","switches=([01][01][01])")
+        if was then timer.simple(1.2,function()
+            net.start("ro_switches") for i=1,3 do net.writeBool(string.sub(was,i,i)=="1") end inertia.send()
+        end) end
+        net.receive("ro_switches",function()
+            local t="" for i=1,3 do t=t..(net.readBool() and "1" or "0") end
+            RO_STORE.write(name,"switches="..t)
+        end)
+    end
+    hook.add("inputPressed","weapons_more_keys",function(k)
+        if menu or blocked() or cfg.enabled~=1 then return end
+        if RK.hit("roll",k) then net.start("ro_roll_key") net.writeBool(true) inertia.send() return end
+        for id,what in pairs({sling="!sling",lowcarry="!lowcarry",shoulder="!shoulder"}) do
+            if RK.hit(id,k) then pcall(concmd,"say "..what) return end
+        end
+    end)
+    local function tell() net.start("ro_roll_key") net.writeBool(false) net.writeBool(RK.bind.roll[1] and true or false) inertia.send() end
+    RK.changed=function(id) if not id or id=="roll" then tell() end end
+    timer.simple(1,function() if RK.bind.roll[1] then tell() end end)
+end
 
 -- custom keys
 if isOwner then
@@ -11586,8 +12076,7 @@ if isOwner then (function()
         inertia.restWas,inertia.rest=inertia.rest,nil
         if say then inertia.notice={text="WEAPON UP",at=timer.realtime()} end
     end
-    hook.add("inputbindpressed","weapons_rest",function(bind)
-        if bind~="+menu_context" then return end
+    local function take()
         if inertia.rest then up(true) return true end
         if not may() or ply:getVelocity():getLength()>60 then return end
         local eye,a=ply:getShootPos(),ply:getEyeAngles()
@@ -11598,6 +12087,12 @@ if isOwner then (function()
         inertia.stance,inertia.tall,inertia.autoStance=0,nil,nil
         inertia.notice={text="WEAPON RESTED",at=timer.realtime()}
         return true
+    end
+    hook.add("inputbindpressed","weapons_rest",function(bind)
+        if bind=="+menu_context" and not RK.own.rest then return take() end
+    end)
+    hook.add("inputPressed","weapons_rest",function(k)
+        if RK.own.rest and RK.hit("rest",k) and not menu and not blocked() then take() end
     end)
     hook.add("think","weapons_rest",function()
         local L,k=inertia.rest,inertia.restK or 0
@@ -11723,4 +12218,5 @@ do (function()
 end)() end
 RO_PART.tracers()
 RO_PART.impacts()
+RO_PART.update()
 RO_PART.smoke()

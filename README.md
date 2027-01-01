@@ -2,16 +2,23 @@
 
 A StarfallEx chip for Garry's Mod: weapon handling, body poses, cameras, HUD and sound for the HL2 and M9K weapons.
 
-This branch holds the releases. Version 1.0.8.
+This branch holds the releases. Version 1.0.9.
 
 ## Install
 
-Copy the folder to `garrysmod/data/starfall/realism_overhaul/`, open `main.txt` in the Starfall editor and place the chip. All three files are needed.
+Copy the folder to `garrysmod/data/starfall/realism_overhaul/`, open `main.txt` in the Starfall editor and place the chip. All three files are needed (`main.txt`, `server.txt`, `client.txt`).
+
+Or copy only `auto.txt` and place that: it always loads the newest version.
+
+## Updates
+
+The chip looks here for a newer version and tells its owner once. `!roupdate`, or the button in the settings, puts the new one where the old one stands. If the new one does not start, the old one goes on. Your settings and keys are kept.
 
 ## Use
 
 - `!hudhelp` lists the keys
 - `!weapons` or F6 opens the settings
+- every key can be changed on the KEYS page there; your keys are saved on your computer
 - `!hudrequest` lets another player ask for the HUD, when you allow it in the settings
 
 Other players see your body poses if they allow your chip. You see your own in third person (8) and in the helmet cam (9).

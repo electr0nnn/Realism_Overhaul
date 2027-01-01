@@ -4,10 +4,11 @@
 --@include server.txt
 --@include client.txt
 
--- realism overhaul 1.0.8
+-- realism overhaul 1.0.9
 -- weapon handling, body poses, cameras, hud and sound for hl2 and m9k weapons
 -- place the chip, press e on it or type !hudhelp for the list of keys
--- !weapons opens the settings, f6 does the same
+-- !weapons opens the settings, f6 does the same. every key can be changed there
+-- !roupdate brings the newest version
 
 -- credits
 -- electr0n: realism overhaul
@@ -21,6 +22,7 @@
 -- mit, copyright 2026 electr0n, see the license file
 -- the night vision part stays under the terms of its authors
 
+RO_VERSION = "1.0.9"
 if CLIENT then
     local make = render.createFont
     render.createFont = function(face, size, ...)

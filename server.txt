@@ -4,16 +4,81 @@
 
 RO_PART={}
 
+-- restart after a crash
+function RO_PART.revive()
+
+-- the chip stopped in one player's game
+if REVIVE then return end
+REVIVE = true
+local me, helper, left = chip(), nil, {}
+local function meant(err)
+    err = tostring(err)
+    return err:find("Terminated", 1, true) or err:find("Killed by", 1, true) or err:find("Blocked by", 1, true) or err:find("has blocked", 1, true)
+end
+local D = "--" .. "@"
+local CODE = D .. "name Restart helper\n" .. D .. "author electr0n\n" .. D .. "shared\n" .. [==[
+local ID, LEFT = %d, {%s}
+local WAIT, CALM = {6, 15, 30}, 600
+local function meant(err)
+    err = tostring(err)
+    return err:find("Terminated", 1, true) or err:find("Killed by", 1, true) or err:find("Blocked by", 1, true) or err:find("has blocked", 1, true)
+end
+local target = entity(ID)
+if SERVER then
+    hook.add("StarfallError", "r", function(e, p, err) if e == target and isValid(p) and p:isPlayer() and meant(err) then LEFT[p:getUserID()] = true end end)
+    hook.add("ClientInitialized", "r", function(p)
+        if not isValid(target) or LEFT[p:getUserID()] then return end
+        for _, q in ipairs(target:getErroredPlayers()) do
+            if q == p then net.start("again") net.send(p) return end
+        end
+    end)
+else
+    local tries, last, waiting = 0, 0, false
+    local function again()
+        if waiting then return end
+        local now = timer.curtime()
+        if now - last > CALM then tries = 0 end
+        if tries >= #WAIT then return end
+        tries, waiting = tries + 1, true
+        last = now + WAIT[tries]
+        timer.simple(WAIT[tries], function()
+            waiting = false
+            if isValid(target) and not target:hasInstance() then pcall(restart, target) end
+        end)
+    end
+    net.receive("again", function() if isValid(target) and not target:hasInstance() then again() end end)
+    hook.add("StarfallError", "r", function(e, p, err) if e == target and p == player() and not meant(err) then again() end end)
+end
+]==]
+local function make(tries)
+    if isValid(helper) or not isValid(me) then return end
+    local l = {}
+    for id in pairs(left) do l[#l + 1] = "[" .. id .. "]=true" end
+    local ok, e = pcall(prop.createSent, me:getPos(), Angle(), "starfall_processor", true, {Code = CODE:format(me:entIndex(), table.concat(l, ","))})
+    if not ok or not isValid(e) then
+        if tries > 0 then timer.simple(5, function() make(tries - 1) end) end
+        return
+    end
+    helper, REVIVE = e, e
+    pcall(e.setNocollideAll, e, true)
+    pcall(e.setNoDraw, e, true)
+    pcall(function() e:doNotDuplicate() end)
+end
+hook.add("StarfallError", "revive", function(e, p, err)
+    if e ~= me or not isValid(p) or not p:isPlayer() then return end
+    if meant(err) then left[p:getUserID()] = true return end
+    make(6)
+end)
+end
+RO_PART.revive()
+
 -- night vision
 function RO_PART.nvg()
 RO_NVG = RO_NVG or {}
 
 -- settings
 local CONFIG = {
-    TOGGLE_KEY           = KEY and KEY.N or 24,
-    GAIN_KEY             = KEY and KEY.M or 23,
     RECHARGE_WEAPON      = "weapon_armorkit",
-    RECHARGE_KEY         = KEY and KEY.R or 28,
     BATTERY_DURATION_SEC = 9000,
     BATTERY_SWAP_TIME    = 1.0,
     GOGGLE_STYLE         = "BLACK",
@@ -683,17 +748,55 @@ end
     end)
 end
 
+-- updates
+function RO_PART.update()
+    local busy=false
+    local function tell(ok,why) pcall(function() net.start("ro_update") net.writeBool(ok) net.writeString(why) net.send(owner()) end) end
+    net.receive("ro_update",function(len,ply)
+        if ply~=owner() or busy then return end
+        local version,a,b,c=net.readString(),net.readUInt(24),net.readUInt(24),net.readUInt(24)
+        busy=true
+        timer.create("ro_update",60,1,function() busy=false end)
+        net.readStream(function(data)
+            busy=false
+            timer.remove("ro_update")
+            if type(data)~="string" or #data~=a+b+c then return tell(false,"it did not arrive whole") end
+            if not prop.setPropClean then return tell(false,"this server's Starfall is too old for it") end
+            local me=chip()
+            local still=true
+            pcall(function() still=not me:getPhysicsObject():isMoveable() end)
+            local ok,new=pcall(prop.createSent,me:getPos(),me:getAngles(),"starfall_processor",still,{Code=string.sub(data,1,a),
+                Files={["server.txt"]=string.sub(data,a+1,a+b),["client.txt"]=string.sub(data,a+b+1)}})
+            if not ok or not isValid(new) then return tell(false,"the server did not allow a new chip") end
+            RO_NEXT=new
+            pcall(function() new:setNocollideAll(true) end)
+            timer.simple(6,function()
+                if isValid(new) then pcall(function() new:remove() end) end
+                tell(false,"version "..version.." did not start here")
+            end)
+        end)
+    end)
+end
+
 -- server
     do
         local ok,why=pcall(RO_PART.nvg)
         if not ok then pcall(print,"Realism Overhaul: night vision did not start: "..tostring(type(why)=="table" and why.message or why)) end
     end
     -- one copy per owner
+    RO_MADE={}
     hook.add("remote","ro_one_copy",function(from,who,tag)
         if tag~="ro_here" or who~=owner() or not isValid(from) or from:entIndex()==chip():entIndex() then return end
         hook.remove("remote","ro_one_copy")
         pcall(print,"Realism Overhaul: a newer copy was placed, this one is taken away.")
-        timer.simple(0,function() pcall(function() chip():remove() end) end)
+        timer.simple(0,function()
+            if RO_NEXT and isValid(RO_NEXT) and RO_NEXT:entIndex()==from:entIndex() and pcall(prop.setPropClean,false) then
+                for _,e in pairs({RO_MADE.pad or false,RO_MADE.drop or false,REVIVE or false}) do
+                    if e and e~=true and isValid(e) then pcall(function() e:remove() end) end
+                end
+            end
+            pcall(function() chip():remove() end)
+        end)
     end)
     timer.simple(0.5,function() pcall(hook.runRemote,nil,"ro_here") end)
     local function isSpace(byte)
@@ -769,7 +872,7 @@ end
                 pcall(print,what..": the HUD button could not be linked to the chip ("..string.sub(tostring(why),1,90)..").")
                 return false
             end
-            pad=made
+            pad,RO_MADE.pad=made,made
         end
         local okS,spot,turn=pcall(padSpot,ply)
         if not okS then
@@ -887,7 +990,7 @@ end
             end
             local made=prop.create(pos,ang,dropModel,false)
             if not made then return end
-            dropped=made
+            dropped,RO_MADE.drop=made,made
             pcall(function() made:setCollisionGroup(11) end)
             pcall(function()
                 local ph=made:getPhysicsObject()
@@ -898,7 +1001,23 @@ end
     local painVoice=true
     local rollOn=true
     local saidAt={}
+    local HANDED={["!tracers"]=true,["!tracer"]=true,["!fixbody"]=true,["!recal"]=true,["!hudcolor"]=true,["!switchcrosshair"]=true,
+        ["!shoulder"]=true,["!hudcrosshair"]=true,["!prone"]=true,["!roupdate"]=true}
+    local function keepSwitches()
+        pcall(function() net.start("ro_switches") net.writeBool(dropOn) net.writeBool(rollOn) net.writeBool(painVoice) net.send(owner()) end)
+        pcall(net.abort)
+    end
+    net.receive("ro_switches",function(len,ply)
+        if ply~=owner() then return end
+        dropOn,rollOn,painVoice=net.readBool(),net.readBool(),net.readBool()
+        if not dropOn then dropClear() end
+    end)
     hook.add("playersay", "weapons_console", function(ply, text)
+        if ply==owner() and #text<=80 and string.sub(text,1,1)=="!" and HANDED[command(string.explode(" ",text)[1])] then
+            if pcall(function() net.start("weapons_said") net.writeString(text) net.send(ply) end) then return "" end
+            pcall(net.abort)
+            return
+        end
         local said=#text<=32 and command(text)
         local carry=said=="!sling" and 2 or ((said=="!lowleft" or said=="!low") and 3) or (said=="!lowready" and 1) or (said=="!lowcarry" and 4) or (said=="!up" and 0)
         if ply == owner() and carry then
@@ -926,7 +1045,8 @@ end
         end
         if said=="!hudoff" and ply~=owner() and ply:isValid() and net.getBytesLeft()>200 then
             net.start("weapons_hud_v7") net.writeBool(false) net.send(ply)
-        elseif said=="!hudrequest" and ply~=owner() then
+        elseif said=="!hudrequest" then
+            if ply==owner() then return "" end
             hudOffer(ply)
         elseif said=="!hud" and ply==owner() then
             ownHud=not ownHud
@@ -943,14 +1063,17 @@ end
         elseif said=="!weapondrop" and ply==owner() then
             dropOn=not dropOn
             if not dropOn then dropClear() end
+            keepSwitches()
             pcall(print,dropOn and "Weapon drop on death ON" or "Weapon drop on death OFF")
             return ""
         elseif said=="!croll" and ply==owner() then
             rollOn=not rollOn
+            keepSwitches()
             pcall(print,rollOn and "Combat roll ON (crouch while sprinting)" or "Combat roll OFF")
             return ""
         elseif said=="!painvoice" and ply==owner() then
             painVoice=not painVoice
+            keepSwitches()
             pcall(print,painVoice and "Hit voice lines ON" or "Hit voice lines OFF")
             return ""
         end
@@ -1168,13 +1291,21 @@ end
             net.writeFloat(dir:dot(right))
             net.send()
         end
+        local ownKey=false
         local function can(ply)
             return rollOn and ply==owner() and ply:isValid() and ply:isAlive() and not ply:inVehicle() and timer.curtime()>=readyAt
         end
         hook.add("KeyPress","weapons_roll",function(ply,key)
-            if key~=IN_KEY.DUCK or not can(ply) then return end
+            if key~=IN_KEY.DUCK or ownKey or not can(ply) then return end
             local v=ply:getVelocity()
             if ply:isOnGround() and ply:keyDown(IN_KEY.SPEED) and Vector(v.x,v.y,0):getLength()>120 then go(ply,timer.curtime()) end
+        end)
+        net.receive("ro_roll_key",function(len,ply)
+            if ply~=owner() then return end
+            if not net.readBool() then ownKey=net.readBool() return end
+            if not can(ply) then return end
+            local v=ply:getVelocity()
+            if ply:isOnGround() and Vector(v.x,v.y,0):getLength()>120 then go(ply,timer.curtime()) end
         end)
         hook.add("OnPlayerHitGround","weapons_roll",function(ply,_,_,speed)
             if (speed or 0)>550 and can(ply) then go(ply,timer.curtime()) end
@@ -1219,3 +1350,4 @@ end
     end)
 RO_PART.tracers()
 RO_PART.impacts()
+RO_PART.update()
