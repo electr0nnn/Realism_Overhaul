@@ -4,7 +4,7 @@
 --@include server.txt
 --@include client.txt
 
--- realism overhaul 1.0.7
+-- realism overhaul 1.0.8
 -- weapon handling, body poses, cameras, hud and sound for hl2 and m9k weapons
 -- place the chip, press e on it or type !hudhelp for the list of keys
 -- !weapons opens the settings, f6 does the same
@@ -115,7 +115,7 @@ do
         local chips, listAt, at = {}, -9, -9
         RO_LOAD = {full = 0, all = 0}
         local function average(e) return e:getQuotaAverage() end
-        real.add("think", "ro_brake", guard("load limit", function()
+        RO_WATCH = function() real.add("think", "ro_brake", guard("load limit", function()
             local now, L = timer.realtime(), RO_LOAD
             if now - at < 0.05 then return end
             at = now
@@ -150,11 +150,35 @@ do
             L.full = math.max(own / cpuMax(), math.min(L.all, most > 0 and own / (most * 0.92) or 9))
             if L.full > 0.87 then RO_BRAKE = true elseif L.full < 0.78 then RO_BRAKE = false end
             if L.full > 0.92 then RO_REST = true elseif L.full < 0.85 then RO_REST = false end
-        end))
+        end)) end
     end
 end
+local function start()
+if RO_WATCH then RO_WATCH() end
 if SERVER then
     require("server.txt")
 else
     require("client.txt")
+end
+end
+
+-- a careful start
+if SERVER then start() else
+    local function room() return ramUsed() < ramMax() - 60000 end
+    local function work() for i = 1, 1300 do local f = function() return i end end end
+    if room() then start() else
+        local tries, looks, spent = 0, 0, 0
+        timer.create("ro_start", 1, 0, function()
+            tries = tries + 1
+            local t = timer.systime()
+            work()
+            looks, spent = looks + 4, spent + timer.systime() - t
+            local cheap = tries >= 10 and spent / looks * 1100 < cpuMax() * 50
+            if room() or cheap or tries >= 30 and player() == owner() then
+                timer.remove("ro_start")
+                start()
+                pcall(function() net.start("ro_late") net.send() end)
+            end
+        end)
+    end
 end

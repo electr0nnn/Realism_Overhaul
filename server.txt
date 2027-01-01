@@ -1010,6 +1010,11 @@ end
         if posture.stance~=0 then tellPosture("stance",ply) end
         if posture.prone then tellPosture("prone",ply) end
     end)
+    net.receive("ro_late",function(len,ply)
+        if not (ply and ply:isValid()) or ply==owner() then return end
+        if posture.stance~=0 then tellPosture("stance",ply) end
+        if posture.prone then tellPosture("prone",ply) end
+    end)
     do
         local was
         net.receive("ro_prone",function(len,ply)
