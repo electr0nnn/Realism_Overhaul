@@ -1002,7 +1002,7 @@ end
     local rollOn=true
     local saidAt={}
     local HANDED={["!tracers"]=true,["!tracer"]=true,["!fixbody"]=true,["!recal"]=true,["!hudcolor"]=true,["!switchcrosshair"]=true,
-        ["!shoulder"]=true,["!hudcrosshair"]=true,["!prone"]=true,["!roupdate"]=true}
+        ["!shoulder"]=true,["!cracks"]=true,["!hudcrosshair"]=true,["!prone"]=true,["!roupdate"]=true}
     local function keepSwitches()
         pcall(function() net.start("ro_switches") net.writeBool(dropOn) net.writeBool(rollOn) net.writeBool(painVoice) net.send(owner()) end)
         pcall(net.abort)

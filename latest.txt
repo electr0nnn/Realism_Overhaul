@@ -1,10 +1,10 @@
 --@name Realism Overhaul
 --@author electr0n
 --@shared
---@include https://raw.githubusercontent.com/electr0nnn/Realism_Overhaul/v1.0.10/server.txt as ro_server.txt
---@include https://raw.githubusercontent.com/electr0nnn/Realism_Overhaul/v1.0.10/client.txt as ro_client.txt
+--@include https://raw.githubusercontent.com/electr0nnn/Realism_Overhaul/v1.0.11/server.txt as ro_server.txt
+--@include https://raw.githubusercontent.com/electr0nnn/Realism_Overhaul/v1.0.11/client.txt as ro_client.txt
 
--- realism overhaul 1.0.10
+-- realism overhaul 1.0.11
 -- weapon handling, body poses, cameras, hud and sound for hl2 and m9k weapons
 -- place the chip, press e on it or type !hudhelp for the list of keys
 -- !weapons opens the settings, f6 does the same. every key can be changed there
@@ -13,6 +13,7 @@
 -- credits
 -- electr0n: realism overhaul
 -- akko the fixer and rorymercury: the gpnvg 18 night vision chip that the night vision part is built on
+-- greenpeacekiller: the second set of bullet sounds, from the fallout 4 mod realistic bullet cracks (nexus mods 20144)
 
 -- thank you
 -- akko the fixer and rorymercury for the night vision
@@ -20,9 +21,9 @@
 
 -- licence
 -- mit, copyright 2026 electr0n, see the license file
--- the night vision part stays under the terms of its authors
+-- the night vision part and the second set of bullet sounds stay under the terms of their authors
 
-RO_VERSION = "1.0.10"
+RO_VERSION = "1.0.11"
 if CLIENT then
     local make = render.createFont
     render.createFont = function(face, size, ...)
