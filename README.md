@@ -2,7 +2,7 @@
 
 A StarfallEx chip for Garry's Mod: weapon handling, body poses, cameras, HUD and sound for the HL2 and M9K weapons.
 
-This branch holds the releases. Version 1.0.9.
+This branch holds the releases. Version 1.0.10.
 
 ## Install
 

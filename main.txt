@@ -4,7 +4,7 @@
 --@include server.txt
 --@include client.txt
 
--- realism overhaul 1.0.9
+-- realism overhaul 1.0.10
 -- weapon handling, body poses, cameras, hud and sound for hl2 and m9k weapons
 -- place the chip, press e on it or type !hudhelp for the list of keys
 -- !weapons opens the settings, f6 does the same. every key can be changed there
@@ -22,7 +22,7 @@
 -- mit, copyright 2026 electr0n, see the license file
 -- the night vision part stays under the terms of its authors
 
-RO_VERSION = "1.0.9"
+RO_VERSION = "1.0.10"
 if CLIENT then
     local make = render.createFont
     render.createFont = function(face, size, ...)
@@ -149,9 +149,10 @@ do
             jump = math.max(jump * 0.997, before and own - before or 0)
             before = own
             L.all = (all + jump * 1.2) / (L.free and math.max(cap, FREE) or cap)
-            L.full = math.max(own / cpuMax(), math.min(L.all, most > 0 and own / (most * 0.92) or 9))
+            L.near = math.max(own / cpuMax(), math.min(L.all, most > 0 and own / (most * 0.92) or 9))
+            L.full = L.free and L.near or math.max(L.near, math.min(own / (cap * 0.46), 0.91))
             if L.full > 0.87 then RO_BRAKE = true elseif L.full < 0.78 then RO_BRAKE = false end
-            if L.full > 0.92 then RO_REST = true elseif L.full < 0.85 then RO_REST = false end
+            if L.near > 0.92 then RO_REST = true elseif L.near < 0.85 then RO_REST = false end
         end)) end
     end
 end
